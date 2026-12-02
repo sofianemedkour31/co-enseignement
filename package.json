@@ -1,0 +1,11 @@
+{
+  "name": "fiches-co-enseignement",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Fiches de préparation de séance en co-enseignement ULIS",
+  "engines": { "node": "24.x" },
+  "scripts": {
+    "check": "node --check app.js && node --check dictee.js && node --check exemple.js && node --check fiche-render.js && node --check api/albert.js && node --check api/transcription.js",
+    "test": "node --test tests/*.test.cjs"
+  }
+}

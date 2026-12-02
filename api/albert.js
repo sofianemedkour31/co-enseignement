@@ -1,0 +1,70 @@
+/*
+ * Relais Vercel vers l'API Albert (DINUM) — même contrat que les applis PPI et GEVA-Sco.
+ * La clé reste côté serveur : le navigateur n'envoie que des textes pseudonymisés.
+ *
+ * Variables d'environnement (Vercel › Settings › Environment Variables) :
+ *   ALBERT_API_KEY   (obligatoire)  clé Albert API
+ *   ALBERT_MODEL     (facultatif)   par défaut « albert-large »
+ *   ALBERT_BASE_URL  (facultatif)   par défaut https://albert.api.etalab.gouv.fr/v1
+ *   APP_TOKEN        (facultatif)   si défini, l'appli doit envoyer ce jeton (Paramètres › jeton d'accès)
+ *
+ * Contrat : POST { messages:[{role,content}], temperature?, max_tokens? } → { text }
+ */
+const BASE = (process.env.ALBERT_BASE_URL || 'https://albert.api.etalab.gouv.fr/v1').replace(/\/$/, '');
+let fallbackModel = null;
+
+async function complete(model, body) {
+  return fetch(`${BASE}/chat/completions`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${process.env.ALBERT_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...body, model, stream: false }),
+    signal: AbortSignal.timeout(55000),
+  });
+}
+
+// Si le modèle configuré n'existe plus (catalogue Albert mis à jour), on prend le premier modèle de chat disponible.
+async function firstChatModel() {
+  if (fallbackModel) return fallbackModel;
+  const r = await fetch(`${BASE}/models`, { headers: { Authorization: `Bearer ${process.env.ALBERT_API_KEY}` }, signal: AbortSignal.timeout(5000) });
+  if (!r.ok) return null;
+  const data = await r.json();
+  const m = (data.data || []).find(x => x.type === 'text-generation');
+  return (fallbackModel = m ? m.id : null);
+}
+
+module.exports = async (req, res) => {
+  if (req.method !== 'POST') return res.status(405).json({ error: 'méthode non autorisée' });
+  if (!process.env.ALBERT_API_KEY) return res.status(500).json({ error: 'ALBERT_API_KEY non configurée sur Vercel' });
+  if (process.env.APP_TOKEN && req.headers['x-app-token'] !== process.env.APP_TOKEN) {
+    return res.status(401).json({ error: 'jeton d’accès au relais incorrect (Paramètres)' });
+  }
+
+  const { messages, temperature = 0.3, max_tokens = 1500 } = req.body || {};
+  const valid = Array.isArray(messages) && messages.length > 0 && messages.length <= 12 &&
+    messages.every(m => m && ['system', 'user', 'assistant'].includes(m.role) && typeof m.content === 'string');
+  const size = valid ? messages.reduce((n, m) => n + m.content.length, 0) : 0;
+  if (!valid || size > 40000) return res.status(400).json({ error: 'requête invalide' });
+
+  const body = {
+    messages,
+    temperature: Math.min(Math.max(Number(temperature) || 0.3, 0), 1),
+    max_tokens: Math.min(Math.max(Number(max_tokens) || 1500, 50), 4000),
+  };
+
+  try {
+    let r = await complete(process.env.ALBERT_MODEL || 'albert-large', body);
+    if (r.status === 404 || r.status === 422) {
+      const alt = await firstChatModel();
+      if (alt) r = await complete(alt, body);
+    }
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const msg = (data.detail && (typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail))) || data.error || `HTTP ${r.status}`;
+      return res.status(502).json({ error: `Albert : ${msg}` });
+    }
+    const text = data.choices && data.choices[0] && data.choices[0].message ? data.choices[0].message.content : '';
+    return res.status(200).json({ text: text || '' });
+  } catch (e) {
+    return res.status(502).json({ error: 'Albert injoignable : ' + e.message });
+  }
+};

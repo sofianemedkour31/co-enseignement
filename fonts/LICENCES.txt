@@ -1,0 +1,4 @@
+Polices de repli embarquées (sous-ensembles latins, utilisées seulement si Calibri / Century Gothic sont absents de l'appareil) :
+
+- Carlito (carlito-*.woff) — Łukasz Dziedzic / Google, SIL Open Font License 1.1. Métriques identiques à Calibri.
+- TeX Gyre Adventor (adventor-*.woff) — GUST e-foundry, GUST Font License (libre, dérivée de la LPPL). Remplace Century Gothic.

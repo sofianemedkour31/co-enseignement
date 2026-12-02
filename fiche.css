@@ -1,0 +1,117 @@
+/* =====================================================================
+   fiche.css — rendu de la fiche de préparation (aperçu ET impression)
+   Reproduit le modèle « séance en co-enseignement » (Word, A4 paysage) :
+   Calibri 11 pt, Century Gothic pour les intitulés de programme,
+   bleu Word « Accent 1 » (#2E74B5 / #BDD6EE / #DEEAF6), filets noirs fins.
+   ===================================================================== */
+
+/* Polices de repli embarquées (si Calibri / Century Gothic absents) :
+   Carlito = métriques identiques à Calibri ; TeX Gyre Adventor ≈ Century Gothic. */
+@font-face { font-family: "Fiche Calibri"; src: local("Calibri"), local("Carlito"), url("fonts/carlito-regular.woff") format("woff"); font-weight: 400; font-style: normal; }
+@font-face { font-family: "Fiche Calibri"; src: local("Calibri Bold"), local("Calibri-Bold"), local("Carlito Bold"), local("Carlito-Bold"), url("fonts/carlito-bold.woff") format("woff"); font-weight: 700; font-style: normal; }
+@font-face { font-family: "Fiche Calibri"; src: local("Calibri Italic"), local("Calibri-Italic"), local("Carlito Italic"), local("Carlito-Italic"), url("fonts/carlito-italic.woff") format("woff"); font-weight: 400; font-style: italic; }
+@font-face { font-family: "Fiche Gothic"; src: local("Century Gothic"), local("CenturyGothic"), local("TeX Gyre Adventor"), url("fonts/adventor-regular.woff") format("woff"); font-weight: 400; font-style: normal; }
+@font-face { font-family: "Fiche Gothic"; src: local("Century Gothic Bold"), local("CenturyGothic-Bold"), local("TeX Gyre Adventor Bold"), url("fonts/adventor-bold.woff") format("woff"); font-weight: 700; font-style: normal; }
+
+.fiche {
+  --bleu-fonce: #2E74B5;
+  --bleu-clair: #BDD6EE;
+  --bleu-bande: #DEEAF6;
+  --filet: 0.6pt solid #000;
+  width: 27.16cm;                       /* A4 paysage − marges 1,27 cm */
+  font-family: "Fiche Calibri", Calibri, Carlito, "Segoe UI", sans-serif;
+  font-size: 12pt;
+  line-height: 1.22;
+  color: #000;
+  background: #fff;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.fiche * { box-sizing: border-box; }
+.fiche p { margin: 0; }
+.fiche b, .fiche strong { font-weight: 700; }
+
+.fiche table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.fiche td, .fiche th {
+  border: var(--filet);
+  padding: 0 0.19cm 0.04cm;
+  vertical-align: top;
+  text-align: left;
+  font-weight: 400;
+  overflow-wrap: break-word;
+}
+/* tableaux empilés : pas de double filet */
+.fiche table + table tr:first-child > td { border-top: none; }
+.fiche .page1 > table + table tr:first-child > td { border-top: none; }
+.fiche .page1 + table { margin-top: 0; }
+
+.fiche .bc { background: var(--bleu-clair); }
+.fiche .bf { background: var(--bleu-fonce); }
+.fiche .bande { background: var(--bleu-bande); text-align: center; padding-top: 0; padding-bottom: 0; }
+
+/* --- Page 1 ----------------------------------------------------------- */
+.fiche .tete td { height: 1.2cm; padding-top: 0.04cm; padding-bottom: 0; }
+.fiche .tete .titre { text-align: center; font-size: 14pt; line-height: 1.14; padding-top: 0.02cm; }
+.fiche .infos td { height: 1.05cm; padding-top: 0.02cm; padding-bottom: 0; }
+
+.fiche .gothic { font-family: "Fiche Gothic", "Century Gothic", "TeX Gyre Adventor", sans-serif; }
+.fiche .referents { display: flex; flex-wrap: wrap; padding: 0.02cm 0 0.02cm; }
+.fiche .referent {
+  width: 20%; padding: 0 0.15cm; text-align: center;
+  font-family: "Fiche Gothic", "Century Gothic", "TeX Gyre Adventor", sans-serif;
+  font-size: 9pt; line-height: 1.22; white-space: pre-line;
+}
+.fiche .bloc-titre { font-weight: 700; }
+.fiche .corps td { padding-top: 0.03cm; padding-bottom: 0.02cm; }
+
+.fiche ul.tirets { list-style: none; margin: 0; padding: 0 0 0 1.3cm; }
+.fiche ul.tirets > li { position: relative; }
+.fiche ul.tirets > li::before { content: "-"; position: absolute; left: -0.68cm; }
+.fiche .cycle ul.tirets { font-family: "Fiche Gothic", "Century Gothic", "TeX Gyre Adventor", sans-serif; font-size: 12pt; line-height: 1.18; }
+.fiche .cycle { padding-bottom: 0.04cm; }
+
+.fiche .objectif-cell { position: relative; }
+.fiche .objectif-cell .col-texte { width: 72%; padding-bottom: 0.04cm; }
+.fiche .objectif-cell.sans-cible .col-texte { width: 100%; }
+.fiche .objectif-cell .coeur { font-weight: 400; font-family: "Fiche Gothic", "Century Gothic", "TeX Gyre Adventor", sans-serif; font-size: 12pt; line-height: 1.18; }
+.fiche .objectif-cell .coeur b { font-family: "Fiche Calibri", Calibri, Carlito, sans-serif; font-size: 12pt; }
+.fiche .cible { position: absolute; right: 0.32cm; bottom: 0.12cm; width: 6.45cm; height: auto; }
+.fiche .cible-reserve { min-height: 3.9cm; }
+
+/* --- Déroulement ------------------------------------------------------ */
+.fiche .saut-page { break-before: page; page-break-before: always; }
+.fiche .deroule th {
+  background: var(--bleu-fonce); font-weight: 700; padding-top: 0.02cm; padding-bottom: 0.04cm; line-height: 1.15;
+}
+.fiche .deroule .bande td, .fiche .obs .bande td { background: var(--bleu-bande); text-align: center; padding-top: 0.02cm; padding-bottom: 0.03cm; }
+.fiche.phases-entieres .deroule tbody.phase { break-inside: avoid; page-break-inside: avoid; }
+.fiche .deroule tr.bande { break-after: avoid; page-break-after: avoid; }
+.fiche .obs { break-inside: avoid; page-break-inside: avoid; }
+.fiche .deroule td { padding-top: 0.12cm; padding-bottom: 0.3cm; }
+.fiche .ico { display: inline-block; vertical-align: bottom; height: 0.94cm; width: auto; }
+.fiche .ico-org { height: 1cm; margin-left: -0.13cm; }
+.fiche .ico-chrono { height: 1cm; margin: 0.14cm 0 0 -0.08cm; }
+.fiche .ico-ens { height: 0.72cm; vertical-align: -0.04cm; margin-right: 0.04cm; }
+.fiche .ico-q { height: 0.8cm; vertical-align: -0.06cm; margin-right: 0.04cm; }
+.fiche .ico-eleves { display: block; height: 0.96cm; margin: 0 0 0.02cm 0.05cm; }
+.fiche .ico-eleves img { height: 0.96cm; width: auto; margin-right: 0.02cm; }
+.fiche .ico-mat { display: block; height: 0.86cm; margin: 0 0 0.06cm 0.05cm; }
+.fiche .ico-comp { display: block; height: 0.96cm; margin: -0.06cm 0 0.02cm 0; }
+.fiche .org-texte { white-space: pre-line; }
+.fiche .para { white-space: pre-line; }
+.fiche .materiel ul.tirets { padding-left: 1.3cm; }
+.fiche .compensation p { white-space: pre-line; }
+
+/* --- Observation / Notes ---------------------------------------------- */
+.fiche .obs { margin-top: 0; }
+.fiche .obs td.zone { height: 2.4cm; white-space: pre-line; padding-top: 0.08cm; }
+
+/* --- Plan de séquence ------------------------------------------------- */
+.fiche.plan .plan-table td { padding-top: 0.06cm; padding-bottom: 0.1cm; font-size: 10.5pt; line-height: 1.18; }
+.fiche.plan .plan-table th { font-size: 11pt; }
+.fiche.plan .plan-table tr { break-inside: avoid; page-break-inside: avoid; }
+.fiche.plan .rot { font-size: 9pt; color: #333; margin-top: 0.06cm; }
+.fiche.plan .corps td { padding-bottom: 0.06cm; }
+
+/* --- Impression ------------------------------------------------------- */
+@page { size: A4 landscape; margin: 1.27cm; }

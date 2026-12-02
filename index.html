@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fiches de séance · co-enseignement</title>
+<link rel="icon" href="assets/enseignant.png">
+<link rel="stylesheet" href="fiche.css">
+<style>
+:root{
+  --bleu:#000091; --bleu-2:#1212ff; --bleu-pale:#ececfe; --rouge:#c9191e;
+  --gris-0:#ffffff; --gris-1:#f6f6f6; --gris-2:#e5e5e5; --gris-3:#929292; --gris-4:#666; --texte:#161616;
+  --vert:#18753c; --orange:#b34000;
+  --rayon:6px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color:var(--texte);background:#fff;font-size:15px}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+
+/* ---- barre du haut ---- */
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:10px;padding:8px 16px;border-bottom:1px solid var(--gris-2);background:#fff;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:10px;margin-right:8px}
+.brand .marque{width:6px;height:34px;background:linear-gradient(var(--bleu) 0 33%,#fff 33% 66%,var(--rouge) 66%);border:1px solid var(--gris-2);border-radius:2px}
+.brand b{font-size:15px;line-height:1.1;display:block}
+.brand small{color:var(--gris-4);font-size:12px}
+.topbar select{max-width:min(46vw,520px);padding:7px 10px;border:1px solid var(--gris-3);border-radius:var(--rayon);background:#fff}
+.spacer{flex:1}
+.btn{border:1px solid var(--bleu);background:#fff;color:var(--bleu);padding:7px 12px;border-radius:var(--rayon);font-weight:500;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
+.btn:hover{background:var(--bleu-pale)}
+.btn.plein{background:var(--bleu);color:#fff}
+.btn.plein:hover{background:var(--bleu-2)}
+.btn.discret{border-color:transparent}
+.btn.petit{padding:4px 9px;font-size:13px}
+.btn.danger{border-color:var(--rouge);color:var(--rouge)}
+.btn.ia{border-color:#6a3fd1;color:#5a2fc2}
+.btn.ia:hover{background:#f1ecff}
+.btn[disabled]{opacity:.5;cursor:default}
+.seg{display:inline-flex;border:1px solid var(--bleu);border-radius:var(--rayon);overflow:hidden}
+.seg button{border:0;background:#fff;color:var(--bleu);padding:7px 12px}
+.seg button.on{background:var(--bleu);color:#fff}
+
+.menu{position:relative}
+.menu-pop{position:absolute;right:0;top:calc(100% + 4px);background:#fff;border:1px solid var(--gris-2);border-radius:var(--rayon);box-shadow:0 8px 24px rgba(0,0,0,.12);min-width:260px;padding:6px;display:none;z-index:30}
+.menu-pop.left{left:0;right:auto}
+.menu.open .menu-pop{display:block}
+.menu-pop button{display:block;width:100%;text-align:left;border:0;background:none;padding:8px 10px;border-radius:4px}
+.menu-pop button:hover{background:var(--gris-1)}
+.menu-pop hr{border:0;border-top:1px solid var(--gris-2);margin:4px 0}
+
+/* ---- mise en page ---- */
+.layout{display:grid;grid-template-columns:230px 1fr;min-height:calc(100vh - 55px)}
+nav.side{border-right:1px solid var(--gris-2);padding:14px 10px;background:#fafafa}
+nav.side h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--gris-4);margin:6px 8px 8px}
+nav.side ol{list-style:none;margin:0;padding:0;counter-reset:s}
+nav.side li button{width:100%;text-align:left;border:0;background:none;padding:9px 10px;border-radius:var(--rayon);display:flex;gap:8px;align-items:center}
+nav.side li button::before{counter-increment:s;content:counter(s);width:22px;height:22px;border-radius:50%;background:var(--gris-2);display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;flex:none}
+nav.side li button.on{background:var(--bleu-pale);color:var(--bleu);font-weight:600}
+nav.side li button.on::before{background:var(--bleu);color:#fff}
+nav.side li button.ok::before{background:var(--vert);color:#fff}
+nav.side .aide{font-size:12.5px;color:var(--gris-4);margin:18px 8px 0;line-height:1.45}
+main{padding:22px 28px 80px;max-width:1180px;width:100%}
+main h1{font-size:22px;margin:0 0 4px}
+main .sous{color:var(--gris-4);margin:0 0 18px;font-size:14px}
+
+/* ---- formulaire ---- */
+.grille{display:grid;grid-template-columns:repeat(12,1fr);gap:14px 16px}
+.c5{grid-column:span 5}.nav-mobile{display:none;margin-bottom:12px;padding:8px;border:1px solid var(--gris-3);border-radius:6px;width:100%}.c3{grid-column:span 3}.c4{grid-column:span 4}.c6{grid-column:span 6}.c8{grid-column:span 8}.c12{grid-column:span 12}.c2{grid-column:span 2}
+@media (max-width:900px){.layout{grid-template-columns:1fr}nav.side{display:none}.nav-mobile{display:block}.c3,.c4,.c5,.c6,.c8,.c2{grid-column:span 12}main{padding:16px}}
+label.champ{display:flex;flex-direction:column;gap:5px;font-weight:600;font-size:14px}
+label.champ small{font-weight:400;color:var(--gris-4)}
+.champ input[type=text],.champ input[type=date],.champ input[type=number],.champ select,.champ textarea,textarea.zone{border:1px solid var(--gris-3);border-radius:4px;padding:8px 10px;background:#fff;font-weight:400;width:100%}
+.champ textarea,textarea.zone{resize:vertical;min-height:70px;line-height:1.45}
+input:focus,textarea:focus,select:focus{outline:2px solid var(--bleu-2);outline-offset:1px}
+.check{display:flex;gap:8px;align-items:center;font-size:14px}
+.carte{border:1px solid var(--gris-2);border-radius:8px;padding:16px;background:#fff;margin-bottom:16px}
+.carte h3{margin:0 0 12px;font-size:16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.carte h3 .actions{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+.astuce{font-size:13px;color:var(--gris-4);margin:6px 0 0}
+.pastille{display:inline-block;font-size:11px;padding:2px 7px;border-radius:10px;background:var(--gris-2);color:var(--gris-4);font-weight:600;vertical-align:middle}
+.pastille.np{background:#fff4e5;color:var(--orange)}
+
+/* référents */
+.ref-liste{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.ref-item{position:relative}
+.ref-item textarea{font-family:"Fiche Gothic","Century Gothic",sans-serif;font-size:13px;text-align:center;min-height:96px}
+.ref-item .x{position:absolute;top:4px;right:4px}
+
+/* phases */
+.phase{border:1px solid var(--gris-2);border-left:4px solid #2E74B5;border-radius:8px;margin-bottom:14px;background:#fff}
+.phase-tete{display:flex;align-items:center;gap:8px;padding:10px 12px;background:#DEEAF6;border-radius:6px 6px 0 0;flex-wrap:wrap}
+.phase-tete input{flex:1;min-width:240px;border:1px solid #9bb9d9;border-radius:4px;padding:7px 9px;background:#fff;font-weight:600}
+.phase-corps{padding:12px;display:grid;grid-template-columns:repeat(12,1fr);gap:12px}
+.phase.ferme .phase-corps{display:none}
+.blocs{display:flex;flex-direction:column;gap:8px}
+.bloc{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:start;border:1px dashed var(--gris-2);border-radius:6px;padding:6px}
+.bloc img{width:28px;height:28px;object-fit:contain;margin-top:4px}
+.bloc .type{display:flex;flex-direction:column;gap:4px;align-items:center}
+.bloc select{font-size:12px;padding:2px;border:1px solid var(--gris-2);border-radius:4px}
+.bloc textarea{min-height:58px}
+.bloc .mini{display:flex;flex-direction:column;gap:2px}
+.ico-lbl{display:inline-flex;align-items:center;gap:6px}
+.ico-lbl img{width:22px;height:22px;object-fit:contain}
+.ajouts{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+
+/* aperçu */
+.apercu-zone{background:#e9e9e9;padding:20px;border-radius:8px;overflow:auto}
+.feuille{background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.15);margin:0 auto 20px;padding:1.27cm;width:29.7cm}
+.apercu-zone .fiche .saut-page{margin-top:1.27cm}
+.apercu-note{font-size:13px;color:var(--gris-4);margin:0 0 10px}
+
+/* modale */
+.voile{position:fixed;inset:0;background:rgba(22,22,22,.45);display:none;align-items:flex-start;justify-content:center;z-index:50;padding:4vh 12px;overflow:auto}
+.voile.on{display:flex}
+.modale{background:#fff;border-radius:10px;max-width:880px;width:100%;box-shadow:0 20px 50px rgba(0,0,0,.25)}
+.modale.large{max-width:1200px}
+.modale header{padding:16px 20px;border-bottom:1px solid var(--gris-2);display:flex;align-items:center;gap:10px}
+.modale header h2{margin:0;font-size:18px}
+.modale .corps{padding:16px 20px;max-height:70vh;overflow:auto}
+.modale footer{padding:12px 20px;border-top:1px solid var(--gris-2);display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.prop-liste{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:6px}
+.prop-liste label{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border:1px solid var(--gris-2);border-radius:6px}
+.prop-liste label:hover{background:var(--gris-1)}
+.attente{display:flex;align-items:center;gap:10px;color:var(--gris-4)}
+.roue{width:18px;height:18px;border:3px solid var(--gris-2);border-top-color:#6a3fd1;border-radius:50%;animation:r 1s linear infinite}
+@keyframes r{to{transform:rotate(360deg)}}
+.erreur{background:#ffe9e9;color:#a01010;padding:10px 12px;border-radius:6px}
+.mini-apercu{background:#e9e9e9;padding:12px;border-radius:6px;overflow:auto}
+.rot-table{border-collapse:collapse;width:100%;margin-top:6px}
+.rot-table td,.rot-table th{border:1px solid var(--gris-2);padding:6px;text-align:left;font-size:14px}
+.plan-edit td{vertical-align:top}.plan-edit textarea,.plan-edit input[type=date]{width:100%;border:1px solid var(--gris-3);border-radius:4px;padding:5px 7px;font-size:13px;resize:vertical}
+.rot-table input{width:100%;border:1px solid var(--gris-3);border-radius:4px;padding:5px 7px}
+
+.dictee{position:relative;width:100%}
+.dictee textarea{padding-right:44px !important}
+.micro{position:absolute;right:6px;bottom:8px;min-width:30px;height:30px;border:1px solid var(--gris-2);background:#fff;border-radius:15px;font-size:14px;line-height:1;padding:0 6px}
+.micro:hover{border-color:var(--bleu)}
+.micro.rec{background:var(--rouge);border-color:var(--rouge);color:#fff;font-weight:600;padding:0 10px;animation:pulse 1.2s ease-in-out infinite}
+.micro.occupe{opacity:.6}
+@keyframes pulse{50%{box-shadow:0 0 0 5px rgba(201,25,30,.18)}}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#161616;color:#fff;padding:10px 16px;border-radius:6px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:60}
+.toast.on{opacity:1}
+.vide{padding:60px 20px;text-align:center;color:var(--gris-4)}
+
+/* impression : seule la fiche sort */
+#print-root{display:none}
+@media print{
+  body > *:not(#print-root){display:none !important}
+  #print-root{display:block}
+  body{background:#fff}
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="marque"></span><div><b>Fiches de séance</b><small>Co-enseignement · ULIS</small></div></div>
+  <select id="choix-fiche" aria-label="Fiche ouverte"></select>
+  <div class="menu" id="menu-nouveau">
+    <button class="btn" data-menu="menu-nouveau">＋ Nouvelle</button>
+    <div class="menu-pop left">
+      <button data-act="nouvelle-vierge">Fiche vierge</button>
+      <button data-act="nouvelle-ateliers">Modèle « ateliers tournants » (3 groupes)</button>
+      <button data-act="seance-suivante-ia">✨ Séance suivante (Albert fait progresser la séance ouverte)</button>
+      <button data-act="seance-suivante">Séance suivante (copie, rotations poursuivies)</button>
+      <hr>
+      <button data-act="depuis-notes">✨ Depuis mes notes (Albert)</button>
+      <hr>
+      <button data-act="vue-sequence">Séquence : cadre + plan…</button>
+    </div>
+  </div>
+  <span class="spacer"></span>
+  <div class="seg" role="tablist">
+    <button id="vue-saisie" class="on" data-act="vue-saisie">Saisie</button>
+    <button id="vue-apercu" data-act="vue-apercu">Aperçu</button>
+    <button id="vue-sequence" data-act="vue-sequence">Séquence</button>
+  </div>
+  <button class="btn plein" data-act="pdf">⤓ Exporter en PDF</button>
+  <div class="menu" id="menu-plus">
+    <button class="btn discret" data-menu="menu-plus" aria-label="Plus d’actions">⋯</button>
+    <div class="menu-pop">
+      <button data-act="dupliquer">Dupliquer la fiche</button>
+      <button data-act="export-fiche">Exporter cette fiche (.json)</button>
+      <button data-act="export-tout">Sauvegarder toutes les fiches (.json)</button>
+      <button data-act="importer">Importer / restaurer (.json)…</button>
+      <hr>
+      <button data-act="parametres">Paramètres (Albert, impression)</button>
+      <hr>
+      <button data-act="supprimer" style="color:var(--rouge)">Supprimer la fiche…</button>
+    </div>
+  </div>
+  <input type="file" id="fichier-import" accept=".json,application/json" hidden>
+</header>
+
+<div class="layout">
+  <nav class="side" id="nav"></nav>
+  <main id="main"></main>
+</div>
+
+<div class="voile" id="voile"><div class="modale" id="modale"></div></div>
+<div class="toast" id="toast"></div>
+<div id="print-root"></div>
+
+<script src="fiche-render.js"></script>
+<script src="exemple.js"></script>
+<script src="dictee.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
