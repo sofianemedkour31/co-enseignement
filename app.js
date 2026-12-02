@@ -570,10 +570,32 @@
     'rotations': () => modaleRotations(),
   };
 
+  // La barre peut passer sur plusieurs lignes : garder les menus dans la fenêtre,
+  // quelle que soit la position de leur bouton après ce retour à la ligne.
+  function placerMenu(menu) {
+    const pop = $('.menu-pop', menu);
+    if (!pop) return;
+    pop.style.transform = '';
+    pop.style.maxHeight = '';
+    const rect = pop.getBoundingClientRect();
+    const marge = 8;
+    const largeur = document.documentElement.clientWidth;
+    const decalage = Math.max(marge - rect.left, Math.min(0, largeur - marge - rect.right));
+    pop.style.transform = `translateX(${decalage}px)`;
+    pop.style.maxHeight = Math.max(0, window.innerHeight - rect.top - marge) + 'px';
+  }
+  function replacerMenus() { $$('.menu.open').forEach(placerMenu); }
+  window.addEventListener('resize', replacerMenus);
+  window.addEventListener('scroll', replacerMenus, { passive: true });
+
   document.addEventListener('click', e => {
     const m = e.target.closest('[data-menu]');
     $$('.menu.open').forEach(x => { if (!m || x.id !== m.dataset.menu) x.classList.remove('open'); });
-    if (m) { $('#' + m.dataset.menu).classList.toggle('open'); return; }
+    if (m) {
+      const menu = $('#' + m.dataset.menu);
+      if (menu.classList.toggle('open')) placerMenu(menu);
+      return;
+    }
     const sec = e.target.closest('[data-section]');
     if (sec) { section = sec.dataset.section; vue = 'saisie'; renderMain(); main.scrollIntoView({ block: 'start' }); return; }
     const ai = e.target.closest('[data-ai]');
