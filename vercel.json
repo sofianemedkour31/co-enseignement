@@ -5,6 +5,7 @@
   "outputDirectory": ".",
   "regions": ["cdg1"],
   "functions": {
-    "api/*.js": { "maxDuration": 120 }
+    "api/albert.js": { "maxDuration": 300 },
+    "api/transcription.js": { "maxDuration": 120 }
   }
 }

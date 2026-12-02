@@ -63,6 +63,7 @@ test('chat: réponse, authentification serveur et limites de génération', asyn
     const body = JSON.parse(opts.body);
     assert.equal(body.max_tokens, 4000); assert.equal(body.temperature, 1);
     assert.equal(body.stream, false);
+    assert.deepEqual(body.chat_template_kwargs, { enable_thinking: false });
     return upstream({ choices: [{ message: { content: 'Séance proposée' } }] });
   };
   const res = response();
@@ -127,6 +128,50 @@ test('chat: réponses vides ou tronquées signalées avec un message exploitable
     const res = response(); await run(request(message), res);
     assert.equal(res.code, 502); assert.match(res.data.error, attendu);
   }
+});
+
+test('chat: mode approfondi transmis avec une marge de génération et uniquement la réponse finale', async () => {
+  const run = handler('albert');
+  const logs = [], savedInfo = console.info;
+  console.info = (...args) => logs.push(args);
+  try {
+    for (const [requested, expected] of [[3000, 11192], [999999, 12192]]) {
+      global.fetch = async (url, opts) => {
+        const body = JSON.parse(opts.body);
+        assert.deepEqual(body.chat_template_kwargs, { enable_thinking: true });
+        assert.deepEqual(body.response_format, { type: 'json_object' });
+        assert.equal(body.max_tokens, expected); assert.equal(body.temperature, 1);
+        assert.ok(opts.signal instanceof AbortSignal);
+        return upstream({
+          model: 'gemma-4-31b-it',
+          choices: [{ finish_reason: 'stop', message: { content: '{"seances":[]}', reasoning_content: 'contenu intermédiaire à ne pas exposer' } }],
+          usage: { completion_tokens: 300, completion_tokens_details: { reasoning_tokens: 200 } },
+        });
+      };
+      const res = response();
+      await run(request({ ...message, thinking: true, max_tokens: requested, response_format: { type: 'json_object' } }), res);
+      assert.equal(res.code, 200); assert.deepEqual(res.data, { text: '{"seances":[]}' });
+    }
+    assert.equal(logs.length, 2);
+    assert.ok(!JSON.stringify(logs).includes('contenu intermédiaire'));
+    assert.ok(!JSON.stringify(logs).includes(message.messages[0].content));
+  } finally { console.info = savedInfo; }
+});
+
+test('chat: le choix du mode doit être un booléen', async () => {
+  const run = handler('albert');
+  global.fetch = () => { throw new Error('appel externe inattendu'); };
+  for (const thinking of ['true', 1, null, {}]) {
+    const res = response(); await run(request({ ...message, thinking }), res);
+    assert.equal(res.code, 400);
+  }
+});
+
+test('chat: expiration du délai de raisonnement présentée sans erreur générique', async () => {
+  const run = handler('albert');
+  global.fetch = async () => { throw new DOMException('délai dépassé', 'TimeoutError'); };
+  const res = response(); await run(request({ ...message, thinking: true }), res);
+  assert.equal(res.code, 504); assert.match(res.data.error, /séquence plus courte/);
 });
 
 test('chat: erreurs Albert et réseau présentées à l’utilisateur', async () => {

@@ -951,12 +951,12 @@ N’invente pas de nom d’élève. Réponds UNIQUEMENT avec un objet JSON valid
     return txt;
   }
 
-  async function albert(userPrompt, { max_tokens = 1500, temperature = 0.3 } = {}) {
+  async function albert(userPrompt, { max_tokens = 1500, temperature = 0.3, thinking = false } = {}) {
     const { txt, table } = masquer(userPrompt);
     const P = window.Plateforme;
     if (P && P.sample) {
       try {
-        const rep = await P.sample(SYS + '\n\n' + txt, { modelTier: max_tokens > 2000 ? 'default' : 'quick' });
+        const rep = await P.sample(SYS + '\n\n' + txt, { modelTier: thinking || max_tokens > 2000 ? 'default' : 'quick' });
         return demasquer(rep.text || '', table);
       } catch (e) {
         if (e && e.code === 'not_granted') throw new Error('l’accès à Claude a été refusé pour cette appli');
@@ -968,7 +968,7 @@ N’invente pas de nom d’élève. Réponds UNIQUEMENT avec un objet JSON valid
     if (db.settings.token) headers['X-App-Token'] = db.settings.token;
     let r;
     try {
-      r = await fetch(db.settings.relay || '/api/albert', { method: 'POST', headers, body: JSON.stringify({ messages: [{ role: 'system', content: SYS }, { role: 'user', content: txt }], max_tokens, temperature, response_format: { type: 'json_object' } }) });
+      r = await fetch(db.settings.relay || '/api/albert', { method: 'POST', headers, body: JSON.stringify({ messages: [{ role: 'system', content: SYS }, { role: 'user', content: txt }], max_tokens, temperature, thinking, response_format: { type: 'json_object' } }) });
     } catch (e) { throw new Error('relais Albert injoignable (appli ouverte hors Vercel ?)'); }
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || `erreur ${r.status}`);
@@ -1085,9 +1085,9 @@ N’invente pas de nom d’élève. Réponds UNIQUEMENT avec un objet JSON valid
     const mg = /(\d+)\s*groupes?/i.exec(f.groupe);
     const n = mg ? +mg[1] : Math.max(f.objectifsGroupes.length, 3);
     const m = modale({ titre: '✨ Objectifs spécifiques par groupe', corps: '', boutons: [{ label: 'Fermer', cls: 'discret', onClick: fermerModale }] });
-    attente(m);
+    attente(m, 'Albert analyse les besoins des groupes (cela peut prendre quelques minutes)…');
     const prompt = `Fiche de séance :\n${contexte(f)}\n\nPropose un objectif spécifique pour chacun des ${n} groupes de besoin (Gr. 1 = besoin d’étayage le plus fort, Gr. ${n} = élèves les plus avancés), même tâche de départ, différenciée par l’aide, le matériel ou la complexité. Une phrase courte à l’infinitif, en minuscule initiale.\nFormat : {"groupes": [{"groupe": "Gr. 1", "texte": "…"}]}`;
-    albert(prompt, { max_tokens: 700 }).then(t => {
+    albert(prompt, { max_tokens: 700, thinking: true }).then(t => {
       const g = (parseJSON(t).groupes || []).map(x => ({ groupe: String(x.groupe || '').trim(), texte: String(x.texte || '').trim() })).filter(x => x.texte);
       if (!g.length) throw new Error('aucune proposition reçue');
       finAttente(m);
@@ -1123,13 +1123,13 @@ N’invente pas de nom d’élève. Réponds UNIQUEMENT avec un objet JSON valid
     Dictee.equiper(m);
     function go() {
       $('#ia-res', m).innerHTML = '';
-      attente(m);
+      attente(m, 'Albert analyse la phase et les étayages (cela peut prendre quelques minutes)…');
       const actuel = [p.enseignant.map(b => `[${b.type}] ${b.texte}`).join('\n'), p.eleve && 'Élève : ' + p.eleve, p.materiel && 'Matériel : ' + p.materiel, p.compensation && 'Compensation : ' + p.compensation].filter(x => x && x.trim()).join('\n');
       const prompt = `Fiche de séance :\n${contexte(f)}\n\nPhase à rédiger : « ${p.titre || 'sans titre'} » (organisation : ${p.organisation || '?'}, durée : ${p.duree || '?'}).\n`
         + (actuel ? `Contenu actuel de la phase :\n${actuel}\n` : '')
         + ($('#ia-notes', m).value.trim() ? `Notes de l’enseignant : ${$('#ia-notes', m).value.trim()}\n` : '')
         + `Rédige le contenu de cette phase pour la fiche. "enseignant" = paragraphes successifs : "action" (ce que fait l’adulte, préciser qui fait quoi en co-enseignement), "question" (question métacognitive entre « »), "texte" (ex. « **Observation diagnostique :** … »). "eleve" = tâches et attendus de l’élève (1 à 3 phrases), "materiel" = liste courte, "compensation" = 2 ou 3 compensations/étayages concrets visant les compétences périphériques.\nFormat : {"organisation": "…", "duree": "…", "enseignant": [{"type": "action", "texte": "…"}], "eleve": ["…"], "materiel": ["…"], "compensation": ["…"]}`;
-      albert(prompt, { max_tokens: 1400 }).then(t => {
+      albert(prompt, { max_tokens: 1400, thinking: true }).then(t => {
         const prop = phaseDepuisJSON(parseJSON(t), p);
         finAttente(m);
         $('#ia-res', m).innerHTML = `<h4 style="margin:12px 0 6px">Proposition</h4>${tablePhase(prop)}`;
@@ -1269,12 +1269,12 @@ N’invente pas de nom d’élève. Réponds UNIQUEMENT avec un objet JSON valid
       corps: `<p class="astuce" style="margin-top:0">Albert garde vos activités, consignes, matériel et étayages, et les redistribue selon la trame de cette configuration (rôles de ${esc(roles(f).E1)} et ${esc(roles(f).E2)}). Rien n’est remplacé avant votre validation.</p><div id="ia-res"></div>`,
       boutons: [{ label: 'Fermer', cls: 'discret', onClick: fermerModale }],
     });
-    attente(m, 'Albert réorganise la séance…');
+    attente(m, 'Albert analyse et réorganise la séance (cela peut prendre quelques minutes)…');
     const prompt = `Fiche de séance :\n${contexte(f, { phases: false })}\n\nDéroulement actuel (JSON) :\n${JSON.stringify(f.phases.map(p => ({ titre: p.titre, organisation: p.organisation, duree: p.duree, enseignant: p.enseignant.filter(b => b.texte.trim()), eleve: lines(p.eleve), materiel: lines(p.materiel), compensation: lines(p.compensation) })))}\n\n`
       + `Nouvelle configuration de co-enseignement : ${MODALITES_DESC[code]}\nTrame type de cette configuration (structure et rôles à suivre ; remplacer les « … » par le contenu réel) :\n${JSON.stringify(trame.map(p => ({ titre: p.titre, organisation: p.organisation, duree: p.duree, enseignant: p.enseignant })))}\n\n`
       + `Réorganise le déroulement selon cette trame : garder le contenu didactique existant (activités, jeux, consignes, matériel, compensations), le répartir dans les phases de la trame, préciser dans chaque phase ce que fait ${roles(f).E1} et ce que fait ${roles(f).E2}, ajuster organisation et durées (durée totale : ${f.duree || 'inchangée'}).\n`
       + `Format : {"phases": [{"titre": "…", "organisation": "…", "duree": "…", "enseignant": [{"type": "action", "texte": "…"}], "eleve": ["…"], "materiel": ["…"], "compensation": ["…"]}]}`;
-    albert(prompt, { max_tokens: 3500 }).then(t => {
+    albert(prompt, { max_tokens: 3500, thinking: true }).then(t => {
       const P = (parseJSON(t).phases || []).map(x => phaseDepuisJSON(x));
       if (!P.length) throw new Error('aucune phase proposée');
       finAttente(m);
@@ -1306,11 +1306,11 @@ N’invente pas de nom d’élève. Réponds UNIQUEMENT avec un objet JSON valid
       if (f) { f.notesRapides = notes; save(); }
       $('#ia-res', m).innerHTML = '';
       const cible = $('input[name=cible]:checked', m).value;
-      attente(m, 'Albert prépare la fiche (jusqu’à une minute)…');
+      attente(m, 'Albert analyse vos notes et prépare la fiche (cela peut prendre quelques minutes)…');
       const ctx = f && cible !== 'nouvelle' ? `En-tête et contenu déjà saisis :\n${contexte(f)}\n\n` : '';
       const prompt = `${ctx}Notes de l’enseignant :\n${notes}\n\nRédige une fiche de préparation de séance en co-enseignement complète et cohérente, fidèle aux notes (ne pas inventer d’activité contraire aux notes ; compléter avec des propositions réalistes quand une information manque). Les phases suivent la logique : enrôlement – mise en situation, puis activités ou ateliers (titre « Atelier avec [intervenant] – « nom » » ou « Atelier en autonomie – « nom » »), puis consolidation – transfert. Pour des ateliers tournants, écrire dans l’enrôlement les lignes « Rotation 1 : Gr. 1 → …, Gr. 2 → …, Gr. 3 → …. ».
 Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "domaine": "…", "sequence": "…", "duree": "45 min", "competencesCycle": ["…"], "coeurCible": "…", "competencesSpecifiques": ["…"], "competencesPeripheriques": ["…"], "objectifsSeance": ["…"], "criteresReussite": ["J’ai réussi si je …"], "objectifsGroupes": [{"groupe": "Gr. 1", "texte": "…"}], "phases": [{"titre": "…", "organisation": "classe entière", "duree": "5 min", "enseignant": [{"type": "action", "texte": "…"}, {"type": "question", "texte": "« … »"}], "eleve": ["…"], "materiel": ["…"], "compensation": ["…"]}]}`;
-      albert(prompt, { max_tokens: 3500, temperature: 0.35 }).then(t => {
+      albert(prompt, { max_tokens: 3500, temperature: 0.35, thinking: true }).then(t => {
         const j = parseJSON(t);
         const base = cible === 'nouvelle' || !f ? ficheVierge() : clone(f);
         const prop = fusion(base, j, cible);
@@ -1466,7 +1466,7 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
       const notes = $('#s-constats', m).value.trim();
       if (notes && notes !== constats) { f.notes = f.notes.trim() ? f.notes : notes; save(); }
       $('#ia-res', m).innerHTML = '';
-      attente(m, 'Albert prépare la séance suivante (jusqu’à une minute)…');
+      attente(m, 'Albert analyse les observations et prépare la séance suivante (cela peut prendre quelques minutes)…');
       const prompt = `En-tête de la séquence :\n${contexte(f, { phases: false })}\n\nFiche complète de la séance ${f.numero} (JSON) :\n${ficheCompacte(f)}\n\n`
         + `Constats après la séance ${f.numero} et intentions de l’enseignant :\n${notes || '(aucun constat noté : proposer une progression prudente)'}\n\n`
         + `Rédige la séance ${base.numero} de la même séquence. Règles :\n`
@@ -1476,7 +1476,7 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
         + (rot ? `- recopier exactement ces lignes de rotation dans l’enrôlement : ${rot.join(' ')}\n` : '')
         + `- "changements" = 3 à 6 phrases courtes qui résument ce qui change par rapport à la séance ${f.numero} et pourquoi.\n`
         + `Format : {"titre": "…", "coeurCible": "…", "competencesSpecifiques": ["…"], "competencesPeripheriques": ["…"], "objectifsSeance": ["…"], "criteresReussite": ["J’ai réussi si je …"], "objectifsGroupes": [{"groupe": "Gr. 1", "texte": "…"}], "phases": [{"titre": "…", "organisation": "…", "duree": "…", "enseignant": [{"type": "action", "texte": "…"}], "eleve": ["…"], "materiel": ["…"], "compensation": ["…"]}], "changements": ["…"]}`;
-      albert(prompt, { max_tokens: 3800, temperature: 0.35 }).then(t => {
+      albert(prompt, { max_tokens: 3800, temperature: 0.35, thinking: true }).then(t => {
         const j = parseJSON(t);
         const prop = clone(base);
         ['titre', 'coeurCible'].forEach(k => { if (j[k]) prop[k] = String(j[k]); });
@@ -1697,7 +1697,7 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
     ajusterLignes(q);
     const remplies = q.plan.filter(r => r.titre.trim() || r.objectif.trim()).length;
     const m = modale({ titre: '✨ Plan de séquence', large: true, corps: `<p class="astuce" style="margin-top:0">${remplies ? `Les ${remplies} ligne(s) déjà remplie(s) seront gardées ; Albert complète les autres.` : `Albert propose ${q.plan.length} séances à partir du cadre et de vos intentions.`}</p><div id="ia-res"></div>`, boutons: [{ label: 'Fermer', cls: 'discret', onClick: fermerModale }] });
-    attente(m, 'Albert construit le plan (jusqu’à une minute)…');
+    attente(m, 'Albert analyse la progression et construit le plan (cela peut prendre quelques minutes)…');
     const prompt = `Cadre de la séquence :\n${cadreTexte(q)}\n\nIntentions de l’enseignant :\n${q.intentions.trim() || '(aucune)'}\n\n`
       + (remplies ? `Plan actuel (garder les lignes remplies telles quelles, compléter les autres) :\n${planTexte(q)}\n\n` : '')
       + `Propose le plan de ${q.plan.length} séances de cette séquence en co-enseignement. Règles :\n`
@@ -1711,7 +1711,7 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
       + `- "activites" = les activités ou ateliers de la séance en une phrase (noms de jeux entre « »).\n`
       + `- rester concis : un titre court, une phrase courte par champ ; renvoyer toutes les séances sans commentaire.\n`
       + `Format : {"seances": [{"titre": "…", "objectif": "…", "modalite": "ateliers", "evolution": "…", "activites": "…"}]}`;
-    albert(prompt, { max_tokens: 3000, temperature: 0.35 }).then(t => {
+    albert(prompt, { max_tokens: 3000, temperature: 0.35, thinking: true }).then(t => {
       const S = (parseJSON(t).seances || []).filter(x => x && (x.titre || x.objectif));
       if (!S.length) throw new Error('aucune séance proposée');
       const prop = q.plan.map((r, i) => {
@@ -1738,12 +1738,12 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
     });
     Dictee.equiper(m);
     function go() {
-      $('#ia-res', m).innerHTML = ''; attente(m);
+      $('#ia-res', m).innerHTML = ''; attente(m, 'Albert analyse les observations et réajuste la progression (cela peut prendre quelques minutes)…');
       const n0 = derniere + 1;
       const prompt = `Cadre de la séquence :\n${cadreTexte(q)}\n\nPlan actuel :\n${planTexte(q)}\n\nConstats des séances 1 à ${n0} :\n${$('#rj-c', m).value.trim() || '(aucun)'}\n\n`
         + `Réajuste uniquement les séances ${n0 + 1} à ${q.plan.length} pour tenir compte des constats (ralentir, reprendre, accélérer, changer de forme de co-enseignement si utile parmi : ${listeModalites()}). Ne modifie une séance que si c’est utile ; "raison" explique en une phrase courte.\n`
         + `Format : {"seances": [{"n": ${n0 + 1}, "titre": "…", "objectif": "…", "modalite": "…", "evolution": "…", "activites": "…", "raison": "…"}]}`;
-      albert(prompt, { max_tokens: 2500 }).then(t => {
+      albert(prompt, { max_tokens: 2500, thinking: true }).then(t => {
         const S = (parseJSON(t).seances || []).filter(x => x && +x.n > n0 && +x.n <= q.plan.length);
         finAttente(m);
         if (!S.length) { $('#ia-res', m).innerHTML = '<p>Albert ne propose aucun changement : le plan reste adapté.</p>'; return; }
@@ -1783,7 +1783,7 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
     });
     Dictee.equiper(m);
     function go() {
-      $('#ia-res', m).innerHTML = ''; attente(m, 'Albert rédige la fiche (jusqu’à une minute)…');
+      $('#ia-res', m).innerHTML = ''; attente(m, 'Albert analyse la séquence et rédige la fiche (cela peut prendre quelques minutes)…');
       const c = $('#fp-c', m).value.trim();
       const prompt = `Cadre de la séquence :\n${cadreTexte(q)}\n\nPlan de la séquence :\n${planTexte(q, i)}\n\n`
         + `Configuration de co-enseignement de la séance ${i + 1} : ${MODALITES_DESC[r.modalite] || 'au choix, la plus utile'}.\n`
@@ -1794,7 +1794,7 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
         + `Rédige la fiche de la séance ${i + 1}, cohérente avec le plan (objectif, ce qui évolue, activités) et avec la séance précédente. L’enrôlement rappelle ce qui a été appris avant. Préciser dans chaque phase qui fait quoi parmi les intervenants. Les objectifs par groupe différencient l’étayage (Gr. 1 = besoin d’aide le plus fort).\n`
         + (rot ? `Recopier exactement ces lignes de rotation dans l’enrôlement : ${rot.join(' ')}\n` : '')
         + `Format : {"titre": "…", "competencesSpecifiques": ["…"], "competencesPeripheriques": ["…"], "objectifsSeance": ["…"], "criteresReussite": ["J’ai réussi si je …"], "objectifsGroupes": [{"groupe": "Gr. 1", "texte": "…"}], "phases": [{"titre": "…", "organisation": "…", "duree": "…", "enseignant": [{"type": "action", "texte": "…"}, {"type": "question", "texte": "« … »"}], "eleve": ["…"], "materiel": ["…"], "compensation": ["…"]}]}`;
-      albert(prompt, { max_tokens: 3800, temperature: 0.35 }).then(t => {
+      albert(prompt, { max_tokens: 3800, temperature: 0.35, thinking: true }).then(t => {
         const j = parseJSON(t);
         const prop = clone(base);
         if (j.titre && !r.titre.trim()) prop.titre = String(j.titre);

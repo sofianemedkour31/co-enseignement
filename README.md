@@ -30,7 +30,7 @@ Le même code détecte l’environnement (`plateforme.js`).
 
 ## Déploiement Vercel
 
-1. Pousser le contenu de ce dossier à la racine du dépôt GitHub, puis importer le dépôt dans Vercel : projet **sans framework** (« Other »), Root Directory `./`, aucune commande de build, Output Directory `.`. Le fichier `vercel.json` fixe ces réglages et donne jusqu'à 120 secondes aux relais, en région Paris (`cdg1`). Node.js 24 est déclaré dans `package.json`. Aucune dépendance npm n'est nécessaire.
+1. Pousser le contenu de ce dossier à la racine du dépôt GitHub, puis importer le dépôt dans Vercel : projet **sans framework** (« Other »), Root Directory `./`, aucune commande de build, Output Directory `.`. Le fichier `vercel.json` fixe ces réglages et donne jusqu'à cinq minutes au relais de rédaction et deux minutes à la dictée, en région Paris (`cdg1`). Node.js 24 est déclaré dans `package.json`. Aucune dépendance npm n'est nécessaire.
 2. Variables d'environnement : `ALBERT_API_KEY` (obligatoire, la même que pour PPI / GEVA-Sco), `ALBERT_MODEL` (`gemma-4-31b-it` par défaut, configuré en production pour la rédaction), `ALBERT_ASR_MODEL` (facultatif : modèle de dictée, sinon le premier disponible), `APP_TOKEN` (facultatif : saisir le même jeton dans ⋯ › Paramètres). Un modèle explicitement configuré n'est jamais remplacé silencieusement par un autre modèle.
 3. Ouvrir l'URL, puis ⋯ › Paramètres › Tester la connexion.
 
@@ -48,6 +48,12 @@ Pour développer avec les relais : copier `.env.example` vers `.env.local`, y re
 Avec Node.js 24 : `npm ci`, `npm run check`, puis `npm test`. Les tests des relais utilisent des réponses Albert simulées : une vraie clé et « Tester la connexion » sont nécessaires pour confirmer l'accès au compte Albert et à ses modèles. La dictée nécessite aussi l'autorisation du microphone et un essai audio réel.
 
 En local : `npx serve .` — saisie, aperçu et PDF fonctionnent ; l'aide Albert nécessite le relais.
+
+## Raisonnement approfondi avec Gemma
+
+Sur Vercel, les plans et réajustements de séquence, les fiches complètes, les séances suivantes, les adaptations de configuration, les phases et les objectifs par groupe activent automatiquement le mode `Thinking` de Gemma (`chat_template_kwargs.enable_thinking`). Les petites propositions, reformulations et recherches dans le catalogue des programmes gardent le mode rapide.
+
+Le relais ajoute 8 192 tokens au budget de réponse des demandes approfondies et leur accorde jusqu'à quatre minutes par appel Albert (fonction Vercel : cinq minutes). L'application affiche uniquement la réponse finale, jamais le raisonnement intermédiaire. Les journaux du relais contiennent seulement le modèle, le mode et les compteurs d'utilisation disponibles, sans consignes ni contenu des fiches.
 
 ## Co-enseignement (repères de Tremblay)
 
