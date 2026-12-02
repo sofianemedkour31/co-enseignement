@@ -83,6 +83,37 @@ test('chat: modèle retiré remplacé par le catalogue Albert', async () => {
   assert.equal(res.code, 200); assert.equal(calls, 3);
 });
 
+test('chat: format JSON transmis et modèle Instruct privilégié dans le catalogue', async () => {
+  const run = handler('albert'); let calls = 0;
+  global.fetch = async (url, opts) => {
+    calls++;
+    if (calls === 1) return upstream({ detail: 'modèle retiré' }, 404);
+    if (url.endsWith('/models')) return upstream({ data: [
+      { id: 'modele-raisonnement', type: 'text-generation' },
+      { id: 'mistralai/Mistral-Small-3.2-24B-Instruct-2506', type: 'text-generation' },
+    ] });
+    const body = JSON.parse(opts.body);
+    assert.equal(body.model, 'mistralai/Mistral-Small-3.2-24B-Instruct-2506');
+    assert.deepEqual(body.response_format, { type: 'json_object' });
+    return upstream({ choices: [{ finish_reason: 'stop', message: { content: '{"seances":[]}' } }] });
+  };
+  const res = response(); await run(request({ ...message, response_format: { type: 'json_object' } }), res);
+  assert.equal(res.code, 200); assert.equal(calls, 3);
+});
+
+test('chat: réponses vides ou tronquées signalées avec un message exploitable', async () => {
+  const run = handler('albert');
+  for (const [choice, attendu] of [
+    [{ message: { content: '' }, finish_reason: 'stop' }, /aucun texte/],
+    [{ message: { content: null }, finish_reason: 'length' }, /limite de réponse/],
+    [{ message: { content: '{"seances":[' }, finish_reason: 'length' }, /limite de réponse/],
+  ]) {
+    global.fetch = async () => upstream({ choices: [choice] });
+    const res = response(); await run(request(message), res);
+    assert.equal(res.code, 502); assert.match(res.data.error, attendu);
+  }
+});
+
 test('chat: erreurs Albert et réseau présentées à l’utilisateur', async () => {
   const run = handler('albert');
   global.fetch = async () => upstream({ detail: 'quota atteint' }, 429);

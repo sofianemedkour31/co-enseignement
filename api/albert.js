@@ -22,13 +22,15 @@ async function complete(model, body) {
   });
 }
 
-// Si le modèle configuré n'existe plus (catalogue Albert mis à jour), on prend le premier modèle de chat disponible.
+// Si le modèle configuré a disparu, préférer un modèle Instruct adapté au JSON.
 async function firstChatModel() {
   if (fallbackModel) return fallbackModel;
   const r = await fetch(`${BASE}/models`, { headers: { Authorization: `Bearer ${process.env.ALBERT_API_KEY}` }, signal: AbortSignal.timeout(5000) });
   if (!r.ok) return null;
   const data = await r.json();
-  const m = (data.data || []).find(x => x.type === 'text-generation');
+  const models = (data.data || []).filter(x => x.type === 'text-generation');
+  const m = models.find(x => /Mistral-Small.*Instruct/i.test(x.id)) ||
+    models.find(x => /Instruct/i.test(x.id)) || models[0];
   return (fallbackModel = m ? m.id : null);
 }
 
@@ -39,16 +41,19 @@ module.exports = async (req, res) => {
     return res.status(401).json({ error: 'jeton d’accès au relais incorrect (Paramètres)' });
   }
 
-  const { messages, temperature = 0.3, max_tokens = 1500 } = req.body || {};
+  const { messages, temperature = 0.3, max_tokens = 1500, response_format } = req.body || {};
   const valid = Array.isArray(messages) && messages.length > 0 && messages.length <= 12 &&
     messages.every(m => m && ['system', 'user', 'assistant'].includes(m.role) && typeof m.content === 'string');
   const size = valid ? messages.reduce((n, m) => n + m.content.length, 0) : 0;
-  if (!valid || size > 40000) return res.status(400).json({ error: 'requête invalide' });
+  if (!valid || size > 40000 || (response_format !== undefined && response_format?.type !== 'json_object')) {
+    return res.status(400).json({ error: 'requête invalide' });
+  }
 
   const body = {
     messages,
     temperature: Math.min(Math.max(Number(temperature) || 0.3, 0), 1),
     max_tokens: Math.min(Math.max(Number(max_tokens) || 1500, 50), 4000),
+    ...(response_format ? { response_format: { type: 'json_object' } } : {}),
   };
 
   try {
@@ -62,8 +67,15 @@ module.exports = async (req, res) => {
       const msg = (data.detail && (typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail))) || data.error || `HTTP ${r.status}`;
       return res.status(502).json({ error: `Albert : ${msg}` });
     }
-    const text = data.choices && data.choices[0] && data.choices[0].message ? data.choices[0].message.content : '';
-    return res.status(200).json({ text: text || '' });
+    const choice = data.choices && data.choices[0];
+    if (choice?.finish_reason === 'length') {
+      return res.status(502).json({ error: 'Albert a atteint la limite de réponse. Réduisez le nombre de séances ou demandez un plan plus concis.' });
+    }
+    const text = choice?.message?.content;
+    if (typeof text !== 'string' || !text.trim()) {
+      return res.status(502).json({ error: 'Albert n’a renvoyé aucun texte. Réessayez ou choisissez un modèle Instruct dans ALBERT_MODEL sur Vercel.' });
+    }
+    return res.status(200).json({ text });
   } catch (e) {
     return res.status(502).json({ error: 'Albert injoignable : ' + e.message });
   }

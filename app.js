@@ -968,7 +968,7 @@ N’invente pas de nom d’élève. Réponds UNIQUEMENT avec un objet JSON valid
     if (db.settings.token) headers['X-App-Token'] = db.settings.token;
     let r;
     try {
-      r = await fetch(db.settings.relay || '/api/albert', { method: 'POST', headers, body: JSON.stringify({ messages: [{ role: 'system', content: SYS }, { role: 'user', content: txt }], max_tokens, temperature }) });
+      r = await fetch(db.settings.relay || '/api/albert', { method: 'POST', headers, body: JSON.stringify({ messages: [{ role: 'system', content: SYS }, { role: 'user', content: txt }], max_tokens, temperature, response_format: { type: 'json_object' } }) });
     } catch (e) { throw new Error('relais Albert injoignable (appli ouverte hors Vercel ?)'); }
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || `erreur ${r.status}`);
@@ -1709,6 +1709,7 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
           : `- choisir pour chaque séance la configuration de co-enseignement la plus utile (repères de Tremblay) parmi : ${listeModalites()} ;\n`)
       + (q.repartition.trim() ? `- répartition souhaitée par l’enseignant : ${q.repartition.trim()} ;\n` : '')
       + `- "activites" = les activités ou ateliers de la séance en une phrase (noms de jeux entre « »).\n`
+      + `- rester concis : un titre court, une phrase courte par champ ; renvoyer toutes les séances sans commentaire.\n`
       + `Format : {"seances": [{"titre": "…", "objectif": "…", "modalite": "ateliers", "evolution": "…", "activites": "…"}]}`;
     albert(prompt, { max_tokens: 3000, temperature: 0.35 }).then(t => {
       const S = (parseJSON(t).seances || []).filter(x => x && (x.titre || x.objectif));
