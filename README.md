@@ -31,7 +31,7 @@ Le même code détecte l’environnement (`plateforme.js`).
 ## Déploiement Vercel
 
 1. Pousser le contenu de ce dossier à la racine du dépôt GitHub, puis importer le dépôt dans Vercel : projet **sans framework** (« Other »), Root Directory `./`, aucune commande de build, Output Directory `.`. Le fichier `vercel.json` fixe ces réglages et donne jusqu'à 120 secondes aux relais, en région Paris (`cdg1`). Node.js 24 est déclaré dans `package.json`. Aucune dépendance npm n'est nécessaire.
-2. Variables d'environnement : `ALBERT_API_KEY` (obligatoire, la même que pour PPI / GEVA-Sco), `ALBERT_MODEL` (facultatif, `albert-large` par défaut), `ALBERT_ASR_MODEL` (facultatif : modèle de dictée, sinon le premier disponible), `APP_TOKEN` (facultatif : saisir le même jeton dans ⋯ › Paramètres).
+2. Variables d'environnement : `ALBERT_API_KEY` (obligatoire, la même que pour PPI / GEVA-Sco), `ALBERT_MODEL` (`gemma-4-31b-it` par défaut, configuré en production pour la rédaction), `ALBERT_ASR_MODEL` (facultatif : modèle de dictée, sinon le premier disponible), `APP_TOKEN` (facultatif : saisir le même jeton dans ⋯ › Paramètres). Un modèle explicitement configuré n'est jamais remplacé silencieusement par un autre modèle.
 3. Ouvrir l'URL, puis ⋯ › Paramètres › Tester la connexion.
 
 ### Où mettre la clé Albert

@@ -70,20 +70,20 @@ test('chat: réponse, authentification serveur et limites de génération', asyn
   assert.equal(res.code, 200); assert.deepEqual(res.data, { text: 'Séance proposée' });
 });
 
-test('chat: modèle retiré remplacé par le catalogue Albert', async () => {
+test('chat: identifiant Gemma résolu dans le catalogue Albert', async () => {
   const run = handler('albert'); let calls = 0;
   global.fetch = async (url, opts) => {
     calls++;
     if (calls === 1) return upstream({ detail: 'modèle retiré' }, 404);
-    if (url.endsWith('/models')) return upstream({ data: [{ id: 'chat-disponible', type: 'text-generation' }] });
-    assert.equal(JSON.parse(opts.body).model, 'chat-disponible');
+    if (url.endsWith('/models')) return upstream({ data: [{ id: 'google/gemma-4-31B-it', type: 'text-generation' }] });
+    assert.equal(JSON.parse(opts.body).model, 'google/gemma-4-31B-it');
     return upstream({ choices: [{ message: { content: 'ok' } }] });
   };
   const res = response(); await run(request(message), res);
   assert.equal(res.code, 200); assert.equal(calls, 3);
 });
 
-test('chat: format JSON transmis et modèle Instruct privilégié dans le catalogue', async () => {
+test('chat: format JSON transmis et Gemma conservé malgré les autres modèles du catalogue', async () => {
   const run = handler('albert'); let calls = 0;
   global.fetch = async (url, opts) => {
     calls++;
@@ -91,14 +91,29 @@ test('chat: format JSON transmis et modèle Instruct privilégié dans le catalo
     if (url.endsWith('/models')) return upstream({ data: [
       { id: 'modele-raisonnement', type: 'text-generation' },
       { id: 'mistralai/Mistral-Small-3.2-24B-Instruct-2506', type: 'text-generation' },
+      { id: 'google/gemma-4-31B-it', type: 'text-generation' },
     ] });
     const body = JSON.parse(opts.body);
-    assert.equal(body.model, 'mistralai/Mistral-Small-3.2-24B-Instruct-2506');
+    assert.equal(body.model, 'google/gemma-4-31B-it');
     assert.deepEqual(body.response_format, { type: 'json_object' });
     return upstream({ choices: [{ finish_reason: 'stop', message: { content: '{"seances":[]}' } }] });
   };
   const res = response(); await run(request({ ...message, response_format: { type: 'json_object' } }), res);
   assert.equal(res.code, 200); assert.equal(calls, 3);
+});
+
+test('chat: modèle explicitement configuré utilisé sans substitution silencieuse', async () => {
+  const run = handler('albert');
+  process.env.ALBERT_MODEL = 'gemma-4-31b-it';
+  let calls = 0;
+  global.fetch = async (url, opts) => {
+    calls++;
+    assert.ok(url.endsWith('/chat/completions'));
+    assert.equal(JSON.parse(opts.body).model, 'gemma-4-31b-it');
+    return upstream({ detail: 'modèle indisponible' }, 404);
+  };
+  const res = response(); await run(request(message), res);
+  assert.equal(res.code, 502); assert.equal(calls, 1);
 });
 
 test('chat: réponses vides ou tronquées signalées avec un message exploitable', async () => {

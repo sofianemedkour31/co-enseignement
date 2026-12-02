@@ -4,7 +4,7 @@
  *
  * Variables d'environnement (Vercel › Settings › Environment Variables) :
  *   ALBERT_API_KEY   (obligatoire)  clé Albert API
- *   ALBERT_MODEL     (facultatif)   par défaut « albert-large »
+ *   ALBERT_MODEL     (facultatif)   par défaut « gemma-4-31b-it »
  *   ALBERT_BASE_URL  (facultatif)   par défaut https://albert.api.etalab.gouv.fr/v1
  *   APP_TOKEN        (facultatif)   si défini, l'appli doit envoyer ce jeton (Paramètres › jeton d'accès)
  *
@@ -22,15 +22,14 @@ async function complete(model, body) {
   });
 }
 
-// Si le modèle configuré a disparu, préférer un modèle Instruct adapté au JSON.
+// Résoudre une variante d'identifiant Gemma sans changer de famille de modèle.
 async function firstChatModel() {
   if (fallbackModel) return fallbackModel;
   const r = await fetch(`${BASE}/models`, { headers: { Authorization: `Bearer ${process.env.ALBERT_API_KEY}` }, signal: AbortSignal.timeout(5000) });
   if (!r.ok) return null;
   const data = await r.json();
   const models = (data.data || []).filter(x => x.type === 'text-generation');
-  const m = models.find(x => /Mistral-Small.*Instruct/i.test(x.id)) ||
-    models.find(x => /Instruct/i.test(x.id)) || models[0];
+  const m = models.find(x => /gemma[-_]4[-_]31b/i.test(x.id));
   return (fallbackModel = m ? m.id : null);
 }
 
@@ -57,8 +56,9 @@ module.exports = async (req, res) => {
   };
 
   try {
-    let r = await complete(process.env.ALBERT_MODEL || 'albert-large', body);
-    if (r.status === 404 || r.status === 422) {
+    const configuredModel = process.env.ALBERT_MODEL?.trim();
+    let r = await complete(configuredModel || 'gemma-4-31b-it', body);
+    if (!configuredModel && (r.status === 404 || r.status === 422)) {
       const alt = await firstChatModel();
       if (alt) r = await complete(alt, body);
     }
