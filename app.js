@@ -577,12 +577,14 @@
     if (!pop) return;
     pop.style.transform = '';
     pop.style.maxHeight = '';
-    const rect = pop.getBoundingClientRect();
     const marge = 8;
+    const haut = pop.getBoundingClientRect().top;
+    pop.style.maxHeight = Math.max(0, window.innerHeight - haut - marge) + 'px';
+    // Mesurer après l'ajout éventuel de la barre de défilement verticale.
+    const rect = pop.getBoundingClientRect();
     const largeur = document.documentElement.clientWidth;
     const decalage = Math.max(marge - rect.left, Math.min(0, largeur - marge - rect.right));
     pop.style.transform = `translateX(${decalage}px)`;
-    pop.style.maxHeight = Math.max(0, window.innerHeight - rect.top - marge) + 'px';
   }
   function replacerMenus() { $$('.menu.open').forEach(placerMenu); }
   window.addEventListener('resize', replacerMenus);
