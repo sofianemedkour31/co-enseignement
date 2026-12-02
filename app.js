@@ -23,15 +23,9 @@
   ];
   const ORGAS = ['classe entière', 'demi-classe', 'groupe de 5', 'groupes de besoin', 'binômes', 'individuel'];
   const DUREES = ['5 min', '10 min', '15 min', '20 min', '2 × 15 min', '3 × 10 min'];
-  const MODALITES = [
-    ['', '—'],
-    ['ateliers', 'Ateliers (rotation des groupes)'],
-    ['un-enseigne-un-observe', 'Un enseigne, l’autre observe'],
-    ['un-enseigne-un-aide', 'Un enseigne, l’autre aide'],
-    ['parallele', 'Enseignement en parallèle'],
-    ['alternatif', 'Enseignement alternatif (petit groupe de besoin)'],
-    ['tandem', 'Enseignement en tandem'],
-  ];
+  // Configurations de co-enseignement (Tremblay, d'après Friend et Cook) : voir trames.js
+  const ORDRE_CONFIGS = ['un-enseigne-un-observe', 'un-enseigne-un-aide', 'parallele', 'ateliers', 'alternatif', 'tandem'];
+  const MODALITES = [['', '—']].concat(ORDRE_CONFIGS.map(k => [k, window.Trames.CONFIGS[k].nom]));
 
   const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
   const clone = o => JSON.parse(JSON.stringify(o));
@@ -97,11 +91,95 @@
     clearTimeout(saveTimer);
     const doit = () => {
       try { localStorage.setItem(LS, JSON.stringify(db)); }
-      catch (e) { toast('Enregistrement local impossible : ' + e.message); }
+      catch (e) { if (!Sync.actif) toast('Enregistrement local impossible : ' + e.message); }
+      planifierSync();
     };
     if (now) doit(); else saveTimer = setTimeout(doit, 300);
   }
   window.addEventListener('beforeunload', () => save(true));
+
+  /* ---- Enregistrement dans le compte Claude (artifact) : un document par fiche,
+     par séquence, plus la bibliothèque et les réglages, sous data/users/<id>/
+     (privé : visible de vous seul). localStorage sert de copie rapide. ---- */
+  const Sync = { actif: false, dernier: {}, timer: null, enCours: false, encore: false };
+  function docsLocaux() {
+    const d = {
+      meta: { settings: db.settings, exempleVu: !!db.exempleVu, astucePdf: !!db.astucePdf, supprimes: (db.supprimes || []).slice(-500), currentId: db.currentId || null, currentSeqId: db.currentSeqId || null },
+      biblio: { items: db.biblio },
+    };
+    db.fiches.forEach(f => { d['f-' + f.id] = f; });
+    db.sequences.forEach(q => { d['s-' + q.id] = q; });
+    return d;
+  }
+  function statut(t, cls) { const el = $('#statut'); if (el) { el.textContent = t; el.className = 'statut ' + (cls || ''); } }
+  function planifierSync() {
+    if (!Sync.actif) return;
+    clearTimeout(Sync.timer); Sync.timer = setTimeout(synchroniser, 1200);
+  }
+  async function synchroniser() {
+    if (!Sync.actif) return;
+    if (Sync.enCours) { Sync.encore = true; return; }
+    Sync.enCours = true;
+    const P = window.Plateforme, col = P.db.collection('data/users/' + P.uid);
+    try {
+      const docs = docsLocaux();
+      const a_ecrire = Object.keys(docs).filter(k => JSON.stringify(docs[k]) !== Sync.dernier[k]);
+      const a_suppr = Object.keys(Sync.dernier).filter(k => !(k in docs));
+      if (a_ecrire.length || a_suppr.length) statut('Enregistrement…', 'enc');
+      for (const k of a_ecrire) { const txt = JSON.stringify(docs[k]); await col.doc(k).set(JSON.parse(txt)); Sync.dernier[k] = txt; }
+      for (const k of a_suppr) { await col.doc(k).delete(); delete Sync.dernier[k]; }
+      statut('✓ Enregistré dans votre compte', 'ok');
+    } catch (e) {
+      statut('⚠ Non enregistré en ligne', 'err');
+      if (e && e.code === 'quota_exceeded') toast('Espace de stockage plein : supprimez d’anciennes fiches.');
+      else setTimeout(planifierSync, 8000);
+    } finally {
+      Sync.enCours = false;
+      if (Sync.encore) { Sync.encore = false; planifierSync(); }
+    }
+  }
+  async function chargerCompte() {
+    const P = window.Plateforme;
+    if (!P.db || !P.uid) { statut(P.artifact ? 'Enregistré sur cet appareil seulement' : '', ''); return false; }
+    statut('Chargement…', 'enc');
+    const col = P.db.collection('data/users/' + P.uid);
+    let snap;
+    try {
+      snap = await Promise.race([col.get(), new Promise((_, rej) => setTimeout(() => rej(new Error('délai dépassé')), 10000))]);
+    } catch (e) { statut('⚠ Compte injoignable : enregistré sur cet appareil', 'err'); return false; }
+    const distants = {};
+    snap.docs.forEach(d => { if (d.exists) distants[d.id] = d.data(); });
+    if (Object.keys(distants).length) {
+      const meta = distants.meta || {};
+      const suppr = new Set([...(meta.supprimes || []), ...(db.supprimes || [])]);
+      const parId = new Map();
+      db.fiches.forEach(f => parId.set(f.id, f));
+      Object.keys(distants).filter(k => k.startsWith('f-')).forEach(k => {
+        const f = clone(distants[k]), l = parId.get(f.id);
+        if (!l || (f.updatedAt || 0) >= (l.updatedAt || 0)) parId.set(f.id, f);
+      });
+      db.fiches = Array.from(parId.values()).filter(f => !suppr.has(f.id)).map(normalize);
+      const seqs = new Map();
+      db.sequences.forEach(q => seqs.set(q.id, q));
+      Object.keys(distants).filter(k => k.startsWith('s-')).forEach(k => seqs.set(distants[k].id, normSeq(clone(distants[k]))));
+      db.sequences = Array.from(seqs.values()).filter(q => !suppr.has(q.id));
+      if (distants.biblio && Array.isArray(distants.biblio.items)) {
+        const b = new Map(db.biblio.map(x => [x.id, x]));
+        distants.biblio.items.forEach(x => { const l = b.get(x.id); if (!l || (x.updatedAt || 0) >= (l.updatedAt || 0)) b.set(x.id, clone(x)); });
+        db.biblio = Array.from(b.values());
+      }
+      if (meta.settings) db.settings = Object.assign({}, db.settings, meta.settings);
+      db.exempleVu = db.exempleVu || meta.exempleVu; db.astucePdf = db.astucePdf || meta.astucePdf;
+      db.supprimes = Array.from(suppr);
+      if (!db.fiches.some(f => f.id === db.currentId)) db.currentId = meta.currentId && db.fiches.some(f => f.id === meta.currentId) ? meta.currentId : (db.fiches[0] ? db.fiches[0].id : null);
+      Object.keys(distants).forEach(k => { Sync.dernier[k] = JSON.stringify(distants[k]); });
+    }
+    Sync.actif = true;
+    try { localStorage.setItem(LS, JSON.stringify(db)); } catch (e) { /* stockage local indisponible */ }
+    statut('✓ Enregistré dans votre compte', 'ok');
+    synchroniser();
+    return true;
+  }
 
   const cur = () => db.fiches.find(f => f.id === db.currentId) || null;
   function touch() { const f = cur(); if (f) { f.updatedAt = Date.now(); delete f.exemple; } save(); }
@@ -124,7 +202,17 @@
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const main = $('#main');
 
+  // Dans l'artifact, l'assistant est Claude : on remplace « Albert » dans les textes affichés
+  function nommerIA(racine) {
+    if (!racine || !window.Plateforme || window.Plateforme.nomIA() === 'Albert') return;
+    const w = document.createTreeWalker(racine, NodeFilter.SHOW_TEXT);
+    let n; while ((n = w.nextNode())) if (n.nodeValue.includes('Albert')) n.nodeValue = n.nodeValue.replace(/Albert/g, 'Claude');
+    racine.querySelectorAll('[placeholder*="Albert"],[title*="Albert"]').forEach(el => {
+      ['placeholder', 'title'].forEach(a => { const v = el.getAttribute(a); if (v) el.setAttribute(a, v.replace(/Albert/g, 'Claude')); });
+    });
+  }
   function toast(msg) {
+    if (window.Plateforme && window.Plateforme.sample) msg = String(msg).replace(/Albert/g, 'Claude');
     const t = $('#toast'); t.textContent = msg; t.classList.add('on');
     clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('on'), 2600);
   }
@@ -154,6 +242,11 @@
       case 'deroule': return f.phases.length > 0 && f.phases.every(p => p.enseignant.some(b => b.texte.trim()));
       default: return false;
     }
+  }
+  // Met à jour les pastilles sans reconstruire la navigation (un clic en cours ne doit pas être perdu)
+  function majNav() {
+    const f = cur(); if (!f) return;
+    $$('#nav [data-section]').forEach(b => b.classList.toggle('ok', sectionOk(b.dataset.section, f)));
   }
   function renderNav() {
     const f = cur();
@@ -190,11 +283,12 @@
     if (vue === 'apercu') return renderApercu(f);
     if (vue === 'sequence') return renderSequence();
     const s = SECTIONS.find(x => x.id === section);
-    let h = `<select class="nav-mobile" aria-label="Section">${SECTIONS.map(x => `<option value="${x.id}" ${x.id === section ? 'selected' : ''}>${x.label}</option>`).join('')}</select><h1>${s.label}</h1><p class="sous">${esc(titreSeance(f))}${f.theme ? ' · ' + esc(f.theme) : ''}</p>`;
+    let h = `<select class="nav-mobile" aria-label="Section">${SECTIONS.map(x => `<option value="${esc(x.id)}" ${x.id === section ? 'selected' : ''}>${x.label}</option>`).join('')}</select><h1>${s.label}</h1><p class="sous">${esc(titreSeance(f))}${f.theme ? ' · ' + esc(f.theme) : ''}</p>`;
     h += ({ entete: secEntete, referents: secReferents, objectifs: secObjectifs, groupes: secGroupes, deroule: secDeroule, observation: secObservation })[section](f);
     main.innerHTML = h + datalists();
     Dictee.equiper(main);
     $$('textarea', main).forEach(autoHauteur);
+    nommerIA(main);
   }
   function autoHauteur(t) { t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight + 2, 600) + 'px'; }
 
@@ -223,7 +317,7 @@
     </div></div>
     <div class="carte"><h3>Co-enseignement <span class="pastille np">non imprimé</span></h3><div class="grille">
       ${champ('Intervenants', 'intervenants', f, { c: 'c6', area: true, rows: 3, aide: 'un par ligne, tel qu’écrit dans la fiche (« la maîtresse », « le maître E »…)' })}
-      ${champ('Modalité de co-enseignement', 'modalite', f, { c: 'c6', select: MODALITES, aide: 'oriente les propositions d’Albert' })}
+      ${champ('Configuration de co-enseignement', 'modalite', f, { c: 'c6', select: MODALITES, aide: 'trame type et propositions d’Albert (Tremblay)' })}
     </div></div>`;
   }
 
@@ -240,13 +334,17 @@
   }
 
   function listeChamp(label, key, f, aide, ia = true) {
-    return `<div class="carte"><h3>${label}<span class="actions">${ia ? btnIA('liste:' + key + ':proposer', 'Proposer') + btnIA('liste:' + key + ':ameliorer', 'Améliorer') : ''}</span></h3>
+    const prog = (key === 'competencesCycle' || key === 'objectifsSeance') && Programmes.dispo();
+    const actions = key === 'competencesCycle' && prog
+      ? `<button class="btn petit" data-act="prog" data-cible="${key}">📖 Programmes</button>${btnIA('prog-trouver', 'Trouver dans les programmes')}`
+      : (prog ? `<button class="btn petit" data-act="prog" data-cible="${key}">📖 Programmes</button>` : '') + (ia ? btnIA('liste:' + key + ':proposer', 'Proposer') + btnIA('liste:' + key + ':ameliorer', 'Améliorer') : '');
+    return `<div class="carte"><h3>${label}<span class="actions">${actions}</span></h3>
       <textarea class="zone" data-f="${key}" rows="${Math.max(3, lines(f[key]).length + 1)}">${esc(f[key])}</textarea>
       <p class="astuce">${aide}</p></div>`;
   }
 
   function secObjectifs(f) {
-    return listeChamp('Compétences du cycle travaillées', 'competencesCycle', f, 'Une compétence par ligne, formulée comme dans le programme (vérifiez toujours la formulation proposée par Albert).')
+    return listeChamp('Compétences du cycle travaillées', 'competencesCycle', f, Programmes.dispo() ? 'Une compétence par ligne. « 📖 Programmes » pour choisir dans les programmes officiels ; « ✨ Trouver » pour qu’Albert repère celles que mobilisent vos objectifs, avec la formulation exacte.' : 'Une compétence par ligne, formulée comme dans le programme (vérifiez toujours la formulation proposée par Albert).')
       + `<div class="carte"><h3>Objectif d’apprentissage « cœur de cible »<span class="actions">${btnIA('coeur:proposer', 'Proposer')}${btnIA('coeur:ameliorer', 'Améliorer')}</span></h3>
           <textarea class="zone" data-f="coeurCible" rows="2">${esc(f.coeurCible)}</textarea>
           <label class="check" style="margin-top:8px"><input type="checkbox" data-f="afficherCible" ${f.afficherCible ? 'checked' : ''}> Afficher le schéma « cœur de cible » (H. Benoit) dans la fiche</label></div>`
@@ -267,9 +365,39 @@
   }
 
   const ICONES_BLOC = { action: 'assets/enseignant.png', question: 'assets/question.png', texte: '' };
+  function carteConfiguration(f) {
+    const c = window.Trames.CONFIGS[f.modalite];
+    return `<div class="carte config"><h3>Configuration de co-enseignement
+        <span class="actions"><select data-f="modalite" class="btn petit" style="max-width:320px">${MODALITES.map(([a, b]) => `<option value="${a}" ${a === f.modalite ? 'selected' : ''}>${esc(a ? b : 'Choisir une configuration…')}</option>`).join('')}</select></span></h3>
+      ${c ? `<p class="config-def">${esc(c.def)}</p>
+        <div class="config-reperes"><div><b>Quand l’utiliser</b><br>${esc(c.usage)}</div><div><b>Vigilance</b><br>${esc(c.vigilance)}</div></div>
+        <div class="ajouts"><button class="btn petit" data-act="trame-appliquer">Appliquer la trame type</button>${btnIA('adapter', 'Adapter le contenu actuel à cette configuration')}</div>
+        <p class="astuce">Repères : ${esc(window.Trames.SOURCE)} Rôles : ${esc(roles(f).E1)} (E1) et ${esc(roles(f).E2)} (E2), d’après la liste des intervenants.</p>`
+      : '<p class="astuce" style="margin:0">Choisissez la configuration prévue : l’appli propose la trame de séance correspondante (rôles de chaque adulte, phases, organisation).</p>'}
+    </div>`;
+  }
+  function roles(f) {
+    const inter = lines(f.intervenants);
+    return { E1: inter[0] || 'l’enseignant·e de la classe', E2: inter[1] || 'le coordonnateur ULIS' };
+  }
+  function phasesTrame(f, code, extra) {
+    const q = seqDe(f), k = parseInt(f.numero, 10);
+    const ctx = Object.assign({}, roles(f), { rappel: k > 1 });
+    if (code === 'ateliers') {
+      const postes = q ? lines(q.postes) : lines(f.intervenants).concat(['autonomie']);
+      const rotSeq = q && !isNaN(k) && q.plan[k - 1] ? rotationsPlan(q)[k - 1] : null;
+      const mg = /(\d+)\s*groupes?/i.exec(f.groupe), mt = /de\s*(\d+)/i.exec(f.groupe);
+      let rot = rotSeq;
+      if (!rot && postes.length >= 2) rot = lignesRotation({ ateliers: postes.map(p => ({ anime: p })), nbGroupes: mg ? +mg[1] : postes.length, nbRot: q ? q.rotations : 2, prefixe: 'Gr.' });
+      Object.assign(ctx, { postes, rotations: rot, taille: mt ? mt[1] : '', nbRot: q ? q.rotations : 2 });
+    }
+    return window.Trames.construire(code, Object.assign(ctx, extra || {})).map(x => phaseDepuisJSON(x));
+  }
+  const phasesVides = f => !f.phases.some(p => p.enseignant.some(b => b.texte.trim()) || p.eleve.trim() || p.materiel.trim());
+
   function secDeroule(f) {
     const n = f.phases.length;
-    return `<div class="carte" style="background:#fafafa"><h3>Outils rapides<span class="actions">
+    return carteConfiguration(f) + `<div class="carte" style="background:#fafafa"><h3>Outils rapides<span class="actions">
         <button class="btn petit" data-act="biblio">📚 Bibliothèque (${db.biblio.length})</button>
         <button class="btn petit" data-act="rotations">🔁 Générer les rotations d’ateliers</button>
         <button class="btn petit" data-act="phases-ouvrir">Tout déplier</button><button class="btn petit" data-act="phases-fermer">Tout replier</button></span></h3>
@@ -369,6 +497,12 @@
     const val = t.type === 'checkbox' ? t.checked : t.value;
     if (t.dataset.f) {
       f[t.dataset.f] = val;
+      if (t.dataset.f === 'modalite') {
+        const q = seqDe(f), k = parseInt(f.numero, 10);
+        if (q && !isNaN(k) && q.plan[k - 1] && q.plan[k - 1].ficheId === f.id) q.plan[k - 1].modalite = val;
+        if (val && phasesVides(f)) { f.phases = phasesTrame(f, val); toast('Trame type appliquée (la fiche était vide).'); }
+        touch(); renderMain(); return;
+      }
       if (['theme', 'numero', 'titre', 'date'].includes(t.dataset.f)) { renderChoix(); const s = $('.sous', main); if (s) s.textContent = titreSeance(f) + (f.theme ? ' · ' + f.theme : ''); }
     } else if (t.dataset.ref !== undefined) {
       f.referents[+t.dataset.ref] = val;
@@ -382,7 +516,7 @@
       } else p[t.dataset.pf] = val;
     } else return;
     touch();
-    if (e.type === 'change') renderNav();
+    if (e.type === 'change') majNav();
   }
   main.addEventListener('input', onInput);
   main.addEventListener('input', e => { if (e.target.tagName === 'TEXTAREA') autoHauteur(e.target); });
@@ -395,7 +529,7 @@
       if (r) { cur().referents.push(r); touch(); renderMain(); }
       return;
     }
-    if (e.target.type === 'checkbox' || e.target.tagName === 'SELECT') onInput(e); else renderNav();
+    if (e.target.type === 'checkbox' || e.target.tagName === 'SELECT') onInput(e); else majNav();
   });
 
   /* ------------------------------------------------------------------ *
@@ -456,8 +590,16 @@
     toast(`Séance ${n.numero} créée${rot ? ', rotations poursuivies' : ''} : pensez au titre, à la date et aux objectifs.`);
   }
 
-  function telecharger(nom, obj) {
-    const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+  async function telecharger(nom, obj, brut) {
+    const data = brut != null ? brut : JSON.stringify(obj, null, 2);
+    const P = window.Plateforme;
+    if (P && P.artifact) {
+      if (!P.downloads) return info('Le téléchargement n’est pas disponible ici. Ouvrez l’appli dans un navigateur ou dans l’application installée.');
+      try { await P.downloads.save({ filename: nom, data }); toast('Fichier enregistré.'); }
+      catch (e) { if (!e || e.code !== 'declined') toast('Téléchargement impossible : ' + ((e && e.message) || 'erreur')); }
+      return;
+    }
+    const blob = new Blob([data], { type: /\.html$/.test(nom) ? 'text/html' : 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nom;
     document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
@@ -490,30 +632,58 @@
           db.currentId = f.id;
         });
         save(true); renderMain(); toast(`${ajout} fiche(s) ajoutée(s), ${maj} mise(s) à jour${nb ? `, ${nb} élément(s) de bibliothèque` : ''}.`);
-      } catch (e) { alert('Import impossible : ' + e.message); }
+      } catch (e) { info('Import impossible : ' + e.message); }
     };
     r.readAsText(file);
   }
 
-  function exporterPDF() {
-    const f = cur(); if (!f) return;
-    const root = $('#print-root');
-    root.innerHTML = renderFiche(f, { phasesEntieres: db.settings.phasesEntieres });
-    appliquerPage1(root, f);
+  // Fichier HTML autonome (polices et images incluses) qui lance l'impression à l'ouverture
+  async function versDataUrl(chemin) {
+    const b = await (await fetch(chemin)).blob();
+    return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
+  }
+  async function htmlAutonome(contenu, titre) {
+    let css = await (await fetch('fiche.css')).text();
+    const fontes = [...new Set([...css.matchAll(/url\("(fonts\/[^"]+)"\)/g)].map(m => m[1]))];
+    for (const ch of fontes) css = css.split(`url("${ch}")`).join(`url("${await versDataUrl(ch)}")`);
+    const imgs = [...new Set([...contenu.matchAll(/src="(assets\/[^"]+)"/g)].map(m => m[1]))];
+    for (const ch of imgs) contenu = contenu.split(`src="${ch}"`).join(`src="${await versDataUrl(ch)}"`);
+    return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${esc(titre)}</title><style>${css}
+body{margin:0}@media screen{body{background:#e9e9e9;padding:20px}.fiche{background:#fff;margin:0 auto;padding:1.27cm;box-sizing:content-box;box-shadow:0 2px 10px rgba(0,0,0,.15)}}</style></head>
+<body>${contenu}<script>window.addEventListener('load',function(){setTimeout(function(){window.print()},500)})<\/script></body></html>`;
+  }
+  async function imprimerContenu(html, nom, fiche) {
+    const P = window.Plateforme, root = $('#print-root');
+    root.innerHTML = html;
+    if (fiche) appliquerPage1(root, fiche);
+    const mode = P ? P.modeImpression() : 'navigateur';
+    if (mode === 'fichier') {
+      toast('Préparation du fichier à imprimer…');
+      try { await telecharger(nom + '.html', null, await htmlAutonome(root.innerHTML, nom)); }
+      catch (e) { toast('Préparation impossible : ' + e.message); }
+      if (!db.astuceFichier) { db.astuceFichier = true; save(); info('Ici, l’impression directe est bloquée : la fiche est enregistrée en fichier .html. Ouvrez-le, l’impression se lance (choisir « Enregistrer au format PDF »). Dans l’application installée (« Install as app »), le bouton imprime directement.'); }
+      return;
+    }
+    await Promise.all($$('img', root).map(im => im.complete ? 0 : new Promise(res => { im.onload = im.onerror = res; })));
+    if (document.fonts) await document.fonts.ready;
+    if (mode === 'bureau') {
+      try { await P.desktop.window.print(); }
+      catch (e) { toast('Impression impossible : ' + e.message + ' — cliquez dans la fenêtre puis réessayez.'); }
+      return;
+    }
     const titre = document.title;
-    document.title = nomFichier(f);
-    const imgs = $$('img', root);
-    Promise.all(imgs.map(im => im.complete ? 0 : new Promise(res => { im.onload = im.onerror = res; })))
-      .then(() => (document.fonts ? document.fonts.ready : 0))
-      .then(() => {
-        const fin = () => { document.title = titre; window.removeEventListener('afterprint', fin); };
-        window.addEventListener('afterprint', fin);
-        if (!db.astucePdf) { db.astucePdf = true; save(true); alert('Dans la fenêtre d’impression :\n• Destination : « Enregistrer au format PDF »\n• Plus de paramètres : décochez « En-têtes et pieds de page », gardez « Graphiques d’arrière-plan » coché.\n\n(Ce message ne s’affiche qu’une fois.)'); }
-        window.print();
-        setTimeout(fin, 1500);
-      });
+    document.title = nom;
+    const fin = () => { document.title = titre; window.removeEventListener('afterprint', fin); };
+    window.addEventListener('afterprint', fin);
+    if (!db.astucePdf) { db.astucePdf = true; save(true); await info('Dans la fenêtre d’impression : destination « Enregistrer au format PDF » ; dans « Plus de paramètres », décochez « En-têtes et pieds de page » et gardez « Graphiques d’arrière-plan ». (Ce message ne s’affiche qu’une fois.)'); }
+    window.print();
+    setTimeout(fin, 1500);
   }
 
+  function exporterPDF() {
+    const f = cur(); if (!f) return;
+    return imprimerContenu(renderFiche(f, { phasesEntieres: db.settings.phasesEntieres }), nomFichier(f), f);
+  }
   const ACTIONS = {
     'nouvelle-vierge': () => ouvrir(ficheVierge()),
     'nouvelle-ateliers': () => {
@@ -539,10 +709,11 @@
     'export-tout': () => telecharger(`fiches-co-enseignement_${aujourdHui()}.json`, { app: 'fiches-co-enseignement', version: 1, date: new Date().toISOString(), fiches: db.fiches, biblio: db.biblio, sequences: db.sequences }),
     'importer': () => $('#fichier-import').click(),
     'parametres': modaleParametres,
-    'supprimer': () => {
+    'supprimer': async () => {
       const f = cur(); if (!f) return;
-      if (!confirm(`Supprimer définitivement « ${libelleFiche(f)} » ?\nPensez à sauvegarder vos fiches (.json) régulièrement.`)) return;
+      if (!await confirmer(`Supprimer définitivement « ${libelleFiche(f)} » ?`, 'Supprimer')) return;
       db.fiches = db.fiches.filter(x => x.id !== f.id); db.currentId = db.fiches[0] ? db.fiches[0].id : null;
+      (db.supprimes = db.supprimes || []).push(f.id);
       save(true); renderMain();
     },
     'ref-ajout': () => { cur().referents.push(''); touch(); renderMain(); const t = $$('[data-ref]').pop(); if (t) t.focus(); },
@@ -551,7 +722,7 @@
     'groupe-suppr': d => { cur().objectifsGroupes.splice(+d.i, 1); touch(); renderMain(); },
     'groupe-haut': d => { const a = cur().objectifsGroupes, i = +d.i; if (i > 0) { [a[i - 1], a[i]] = [a[i], a[i - 1]]; touch(); renderMain(); } },
     'phase-ajout': () => { cur().phases.push(phase()); touch(); renderMain(); const t = $$('[data-pf="titre"]').pop(); if (t) { t.focus(); t.scrollIntoView({ block: 'center' }); } },
-    'phase-suppr': d => { const p = cur().phases[+d.i]; if (confirm(`Supprimer la phase « ${p.titre || 'sans titre'} » ?`)) { cur().phases.splice(+d.i, 1); touch(); renderMain(); } },
+    'phase-suppr': async d => { const p = cur().phases[+d.i]; if (await confirmer(`Supprimer la phase « ${p.titre || 'sans titre'} » ?`, 'Supprimer')) { cur().phases.splice(+d.i, 1); touch(); renderMain(); } },
     'phase-dup': d => { const a = cur().phases, p = clone(a[+d.i]); p.id = uid(); a.splice(+d.i + 1, 0, p); touch(); renderMain(); },
     'phase-haut': d => { const a = cur().phases, i = +d.i; if (i > 0) { [a[i - 1], a[i]] = [a[i], a[i - 1]]; touch(); renderMain(); } },
     'phase-bas': d => { const a = cur().phases, i = +d.i; if (i < a.length - 1) { [a[i + 1], a[i]] = [a[i], a[i + 1]]; touch(); renderMain(); } },
@@ -568,6 +739,12 @@
     'bloc-suppr': d => { cur().phases[+d.i].enseignant.splice(+d.j, 1); touch(); renderMain(); },
     'bloc-haut': d => { const a = cur().phases[+d.i].enseignant, j = +d.j; if (j > 0) { [a[j - 1], a[j]] = [a[j], a[j - 1]]; touch(); renderMain(); } },
     'rotations': () => modaleRotations(),
+    'prog': d => modaleProgrammes(d.cible, false),
+    'trame-appliquer': async () => {
+      const f = cur(); if (!f || !f.modalite) return;
+      if (!phasesVides(f) && !await confirmer(`Remplacer les ${f.phases.length} phases actuelles par la trame « ${window.Trames.CONFIGS[f.modalite].nom} » ? (Pour garder votre contenu, utilisez plutôt « Adapter le contenu actuel ».)`, 'Remplacer')) return;
+      f.phases = phasesTrame(f, f.modalite); touch(); renderMain(); toast('Trame appliquée : complétez les « … ».');
+    },
   };
 
   // La barre peut passer sur plusieurs lignes : garder les menus dans la fenêtre,
@@ -622,6 +799,7 @@
       <div class="corps">${corps}</div>
       <footer>${boutons.map((b, i) => `<button class="btn ${b.cls || ''}" data-mb="${i}">${b.label}</button>`).join('')}</footer>`;
     $('#voile').classList.add('on');
+    nommerIA(m);
     m.onclick = e => {
       if (e.target.closest('[data-close]')) return fermerModale();
       const b = e.target.closest('[data-mb]'); if (b && !b.disabled) boutons[+b.dataset.mb].onClick(m);
@@ -629,6 +807,25 @@
     return m;
   }
   function fermerModale() { $('#voile').classList.remove('on'); $('#modale').innerHTML = ''; }
+
+  // Boîtes de dialogue dans la page (alert / confirm / prompt sont bloqués dans un artifact)
+  function dialogue({ message, valeur = null, ok = 'OK', annuler = 'Annuler', danger = false }) {
+    return new Promise(res => {
+      const v = $('#dialogue'), b = $('#dialogue-boite');
+      b.innerHTML = `<p class="dlg-msg"></p>${valeur !== null ? '<input type="text" class="dlg-champ">' : ''}
+        <div class="dlg-actions">${annuler ? `<button class="btn discret" data-r="0">${esc(annuler)}</button>` : ''}<button class="btn ${danger ? 'danger' : 'plein'}" data-r="1">${esc(ok)}</button></div>`;
+      $('.dlg-msg', b).textContent = message;
+      const champ = $('.dlg-champ', b); if (champ) champ.value = valeur;
+      v.classList.add('on');
+      const fin = r => { v.classList.remove('on'); b.onclick = null; b.onkeydown = null; res(r); };
+      b.onclick = e => { const x = e.target.closest('[data-r]'); if (x) fin(x.dataset.r === '1' ? (champ ? champ.value : true) : (champ ? null : false)); };
+      b.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); fin(champ ? champ.value : true); } if (e.key === 'Escape') { e.stopPropagation(); fin(champ ? null : false); } };
+      setTimeout(() => (champ || $('[data-r="1"]', b)).focus(), 30);
+    });
+  }
+  const confirmer = (message, ok = 'Confirmer') => dialogue({ message, ok, danger: /suppr|retir/i.test(ok) });
+  const saisir = (message, valeur = '') => dialogue({ message, valeur, ok: 'Valider' });
+  const info = message => dialogue({ message, annuler: null });
   $('#voile').addEventListener('mousedown', e => { if (e.target.id === 'voile') fermerModale(); });
 
   /* ------------------------------------------------------------------ *
@@ -756,6 +953,17 @@ N’invente pas de nom d’élève. Réponds UNIQUEMENT avec un objet JSON valid
 
   async function albert(userPrompt, { max_tokens = 1500, temperature = 0.3 } = {}) {
     const { txt, table } = masquer(userPrompt);
+    const P = window.Plateforme;
+    if (P && P.sample) {
+      try {
+        const rep = await P.sample(SYS + '\n\n' + txt, { modelTier: max_tokens > 2000 ? 'default' : 'quick' });
+        return demasquer(rep.text || '', table);
+      } catch (e) {
+        if (e && e.code === 'not_granted') throw new Error('l’accès à Claude a été refusé pour cette appli');
+        if (e && e.code === 'rate_limited') throw new Error('trop de demandes rapprochées : réessayez dans un instant');
+        throw new Error((e && e.message) || 'Claude n’a pas répondu');
+      }
+    }
     const headers = { 'Content-Type': 'application/json' };
     if (db.settings.token) headers['X-App-Token'] = db.settings.token;
     let r;
@@ -801,6 +1009,7 @@ N’invente pas de nom d’élève. Réponds UNIQUEMENT avec un objet JSON valid
 
   function attente(m, msg = 'Albert rédige une proposition…') {
     m.querySelector('.corps').insertAdjacentHTML('beforeend', `<div class="attente" id="attente"><span class="roue"></span>${msg}</div>`);
+    nommerIA(m);
     $$('footer button', m).forEach(b => b.disabled = true);
   }
   function finAttente(m) { const a = $('#attente', m); if (a) a.remove(); $$('footer button', m).forEach(b => b.disabled = false); }
@@ -814,11 +1023,14 @@ N’invente pas de nom d’élève. Réponds UNIQUEMENT avec un objet JSON valid
     if (type === 'seq-plan') return iaPlan(curSeq());
     if (type === 'seq-reajuster') return iaReajuster(curSeq());
     if (type === 'seq-fiche') return iaFichePlan(curSeq(), +a);
+    if (type === 'prog-trouver-seq') return modaleProgrammes('seq', true);
     const f = cur(); if (!f) return;
     if (type === 'liste') return iaListe(f, a, b);
     if (type === 'coeur') return iaCoeur(f, a);
     if (type === 'groupes') return iaGroupes(f);
     if (type === 'phase') return iaPhase(f, +a);
+    if (type === 'adapter') return iaAdapter(f, f.modalite);
+    if (type === 'prog-trouver') return modaleProgrammes('competencesCycle', true);
   }
 
   function iaListe(f, key, mode) {
@@ -934,6 +1146,146 @@ N’invente pas de nom d’élève. Réponds UNIQUEMENT avec un objet JSON valid
     }
   }
 
+  /* ---- Programmes officiels (programmes.js) : choix rapide et repérage par Albert ---- */
+  const Programmes = (() => {
+    let items = null;
+    const charger = () => {
+      if (items) return items;
+      items = [];
+      const P = window.PROGRAMMES; if (!P || !P.arbre) return items;
+      Object.entries(P.arbre).forEach(([disc, niveaux]) => Object.entries(niveaux).forEach(([niv, domaines]) =>
+        Object.entries(domaines).forEach(([dom, themes]) => Object.entries(themes).forEach(([th, liste]) =>
+          liste.forEach((texte, k) => items.push({ id: `${disc[0]}-${niv}-${items.length}`, discipline: disc, niveau: niv, domaine: dom, theme: th, texte, k }))))));
+      return items;
+    };
+    const NIVEAUX = ['CP', 'CE1', 'CE2', 'CM1', 'CM2'];
+    return {
+      dispo: () => charger().length > 0,
+      tous: charger,
+      NIVEAUX,
+      source: d => (window.PROGRAMMES && window.PROGRAMMES.sources && window.PROGRAMMES.sources[d]) || '',
+      cycleDe: n => (window.PROGRAMMES && window.PROGRAMMES.cycles && window.PROGRAMMES.cycles[n]) || null,
+      niveauDe: txt => { const m = /\b(CP|CE1|CE2|CM1|CM2)\b/i.exec(txt || ''); return m ? m[1].toUpperCase() : ''; },
+      disciplineDe: txt => /fran|lect|écri|ecri|langu|gramm|orth|vocab|conj|oral|copie|phono|décod|decod/i.test(txt || '') ? 'Français' : /math|nombre|calcul|géom|geom|mesure|problème|probleme|fraction|espace|données|donnees/i.test(txt || '') ? 'Mathématiques' : '',
+    };
+  })();
+
+  function modaleProgrammes(cible, avecIA) {
+    const f = cur(), q = curSeq();
+    const surSeq = cible === 'seq';
+    const src = surSeq ? q : f; if (!src) return;
+    const tous = Programmes.tous();
+    const discs = [...new Set(tous.map(x => x.discipline))];
+    const nivDetecte = Programmes.niveauDe(src.groupe) || '';
+    const cycle = Programmes.cycleDe(nivDetecte);           // filtre : uniquement le cycle du niveau indiqué
+    const niveauxCycle = cycle ? Programmes.NIVEAUX.filter(n => Programmes.cycleDe(n) === cycle) : Programmes.NIVEAUX;
+    let niv = nivDetecte, disc = Programmes.disciplineDe(src.domaine) || '', filtre = '';
+    let destination = surSeq ? 'seq' : cible;
+    const coches = new Set();
+    const dejaTxt = () => lines(surSeq ? q.competencesCycle : f[destination === 'objectifsSeance' ? 'objectifsSeance' : 'competencesCycle']);
+    const visibles = () => tous.filter(x => niveauxCycle.includes(x.niveau) && (!niv || x.niveau === niv) && (!disc || x.discipline === disc) && (!filtre || (x.texte + ' ' + x.theme + ' ' + x.domaine).toLowerCase().includes(filtre.toLowerCase())));
+    const liste = () => {
+      const deja = new Set(dejaTxt());
+      const v = visibles();
+      if (!v.length) return '<p class="astuce">Aucune compétence pour ces filtres.</p>';
+      let h = '', dom = '', th = '';
+      v.forEach(x => {
+        const tete = `${x.discipline} · ${x.niveau} · ${x.domaine}`;
+        if (tete !== dom) { if (dom) h += '</ul>'; h += `<h4 class="prog-dom">${esc(tete)}</h4><ul class="prop-liste">`; dom = tete; th = ''; }
+        if (x.theme !== th) { h += `<li class="prog-theme">${esc(x.theme)}</li>`; th = x.theme; }
+        const d = deja.has(x.texte);
+        h += `<li><label class="${coches.has(x.id) ? 'prog-ia' : ''}"><input type="checkbox" data-pid="${esc(x.id)}" ${coches.has(x.id) || d ? 'checked' : ''} ${d ? 'disabled' : ''}> <span>${esc(x.texte)}${d ? ' <small>(déjà dans la liste)</small>' : ''}</span></label></li>`;
+      });
+      return h + '</ul>';
+    };
+    const opt = (vals, cur, tousLbl) => `<option value="">${tousLbl}</option>` + vals.map(v => `<option ${v === cur ? 'selected' : ''}>${esc(v)}</option>`).join('');
+    const m = modale({
+      titre: '📖 Programmes officiels', large: true,
+      corps: `<div class="grille" style="margin-bottom:10px">
+          <label class="champ c2">Niveau<select id="pg-niv">${opt(niveauxCycle, niv, cycle ? `Tout le cycle ${cycle}` : 'Tous')}</select></label>
+          <label class="champ c3">Discipline<select id="pg-disc">${opt(discs, disc, 'Toutes')}</select></label>
+          <label class="champ c4">Rechercher<input type="text" id="pg-q" placeholder="dizaine, fluence, accord…"></label>
+          ${surSeq ? '' : `<label class="champ c3">Ajouter à<select id="pg-dest"><option value="competencesCycle" ${destination === 'competencesCycle' ? 'selected' : ''}>Compétences du cycle</option><option value="objectifsSeance" ${destination === 'objectifsSeance' ? 'selected' : ''}>Objectifs de la séance</option></select></label>`}
+        </div>
+        <p class="astuce" style="margin:0 0 8px">${cycle ? `Cycle ${cycle} uniquement, d’après le niveau indiqué dans « Groupe » (${esc(nivDetecte)}).` : 'Indiquez le niveau (CP, CE1, CE2, CM1 ou CM2) dans le champ « Groupe » pour n’afficher que les programmes du cycle concerné.'}</p>
+        <div id="pg-ia"></div>
+        <div id="pg-liste" class="prog-liste">${liste()}</div>
+        <p class="astuce">${esc([Programmes.source('Français'), Programmes.source('Mathématiques')].filter(Boolean).join(' · '))}</p>`,
+      boutons: [{ label: 'Fermer', cls: 'discret', onClick: fermerModale },
+        { label: '✨ Trouver avec Albert', cls: 'ia', onClick: () => trouver() },
+        { label: 'Ajouter la sélection', cls: 'plein', onClick: () => {
+          const choisis = tous.filter(x => coches.has(x.id)).map(x => x.texte);
+          if (!choisis.length) return toast('Cochez au moins une compétence.');
+          const deja = dejaTxt(), ajout = choisis.filter(t => !deja.includes(t));
+          if (surSeq) q.competencesCycle = deja.concat(ajout).join('\n');
+          else f[destination] = deja.concat(ajout).join('\n');
+          surSeq ? save() : touch();
+          fermerModale(); renderMain(); toast(`${ajout.length} ligne(s) ajoutée(s).`);
+        } }],
+    });
+    const rafraichir = () => { $('#pg-liste', m).innerHTML = liste(); };
+    $('#pg-niv', m).onchange = e => { niv = e.target.value; rafraichir(); };
+    $('#pg-disc', m).onchange = e => { disc = e.target.value; rafraichir(); };
+    $('#pg-q', m).oninput = e => { filtre = e.target.value; rafraichir(); };
+    if ($('#pg-dest', m)) $('#pg-dest', m).onchange = e => { destination = e.target.value; rafraichir(); };
+    $('#pg-liste', m).onchange = e => { const c = e.target.closest('[data-pid]'); if (c) c.checked ? coches.add(c.dataset.pid) : coches.delete(c.dataset.pid); };
+
+    function trouver() {
+      const objectifs = surSeq
+        ? [q.coeurCible, q.intentions, ...q.plan.map(r => r.objectif)].filter(x => (x || '').trim())
+        : [f.coeurCible, ...lines(f.objectifsSeance), ...lines(f.competencesSpecifiques), f.titre].filter(x => (x || '').trim());
+      if (!objectifs.length) return toast('Écrivez d’abord le cœur de cible ou les objectifs de la séance.');
+      const cand = visibles();
+      if (!cand.length) return toast('Aucune compétence à examiner : élargissez les filtres.');
+      if (cand.length > 400) return toast('Trop de compétences à examiner : choisissez un niveau ou une discipline.');
+      const prompt = `${surSeq ? 'Séquence' : 'Séance'} : ${(surSeq ? q.nom : f.titre) || ''} (${src.domaine || ''}, ${src.groupe || ''})\nObjectifs :\n- ${objectifs.join('\n- ')}\n\n`
+        + `Liste des compétences des programmes officiels (identifiant | niveau | thème | texte) :\n${cand.map(x => `${esc(x.id)} | ${x.niveau} | ${x.theme} | ${x.texte}`).join('\n')}\n\n`
+        + `Choisis les 2 à 5 compétences de cette liste que ${surSeq ? 'la séquence' : 'la séance'} mobilise le plus directement. N’invente rien : uniquement des identifiants de la liste.\nFormat : {"ids": ["…"], "raison": "une phrase"}`;
+      if (SYS.length + prompt.length > 40000) return toast('Liste trop longue pour Albert : choisissez un niveau, une discipline ou un mot-clé.');
+      $('#pg-ia', m).innerHTML = '';
+      attente(m, 'Albert repère les compétences mobilisées…');
+      albert(prompt, { max_tokens: 400, temperature: 0.1 }).then(t => {
+        const j = parseJSON(t);
+        const ids = (j.ids || []).map(String).filter(id => cand.some(x => x.id === id));
+        finAttente(m);
+        if (!ids.length) { $('#pg-ia', m).innerHTML = '<p class="erreur">Albert n’a reconnu aucune compétence de la liste : affinez les objectifs ou les filtres.</p>'; return; }
+        ids.forEach(id => coches.add(id));
+        filtre = ''; $('#pg-q', m).value = '';
+        $('#pg-ia', m).innerHTML = `<p class="astuce" style="margin-top:0">✨ ${ids.length} compétence(s) repérée(s) par Albert${j.raison ? ' : ' + esc(String(j.raison).replace(/[.\s]+$/, '')) : ''}. Vérifiez puis « Ajouter la sélection ».</p>`;
+        nommerIA($('#pg-ia', m));
+        rafraichir();
+        const premier = $('.prog-ia', m); if (premier) premier.scrollIntoView({ block: 'center' });
+      }).catch(e => erreurIA(m, e));
+    }
+    if (avecIA) trouver();
+  }
+
+  // Réorganise le contenu existant de la fiche selon une configuration de co-enseignement
+  function iaAdapter(f, code, apres) {
+    const c = window.Trames.CONFIGS[code]; if (!c) return;
+    const trame = phasesTrame(f, code);
+    const m = modale({
+      titre: `✨ Adapter la séance à « ${esc(c.nom)} »`, large: true,
+      corps: `<p class="astuce" style="margin-top:0">Albert garde vos activités, consignes, matériel et étayages, et les redistribue selon la trame de cette configuration (rôles de ${esc(roles(f).E1)} et ${esc(roles(f).E2)}). Rien n’est remplacé avant votre validation.</p><div id="ia-res"></div>`,
+      boutons: [{ label: 'Fermer', cls: 'discret', onClick: fermerModale }],
+    });
+    attente(m, 'Albert réorganise la séance…');
+    const prompt = `Fiche de séance :\n${contexte(f, { phases: false })}\n\nDéroulement actuel (JSON) :\n${JSON.stringify(f.phases.map(p => ({ titre: p.titre, organisation: p.organisation, duree: p.duree, enseignant: p.enseignant.filter(b => b.texte.trim()), eleve: lines(p.eleve), materiel: lines(p.materiel), compensation: lines(p.compensation) })))}\n\n`
+      + `Nouvelle configuration de co-enseignement : ${MODALITES_DESC[code]}\nTrame type de cette configuration (structure et rôles à suivre ; remplacer les « … » par le contenu réel) :\n${JSON.stringify(trame.map(p => ({ titre: p.titre, organisation: p.organisation, duree: p.duree, enseignant: p.enseignant })))}\n\n`
+      + `Réorganise le déroulement selon cette trame : garder le contenu didactique existant (activités, jeux, consignes, matériel, compensations), le répartir dans les phases de la trame, préciser dans chaque phase ce que fait ${roles(f).E1} et ce que fait ${roles(f).E2}, ajuster organisation et durées (durée totale : ${f.duree || 'inchangée'}).\n`
+      + `Format : {"phases": [{"titre": "…", "organisation": "…", "duree": "…", "enseignant": [{"type": "action", "texte": "…"}], "eleve": ["…"], "materiel": ["…"], "compensation": ["…"]}]}`;
+    albert(prompt, { max_tokens: 3500 }).then(t => {
+      const P = (parseJSON(t).phases || []).map(x => phaseDepuisJSON(x));
+      if (!P.length) throw new Error('aucune phase proposée');
+      finAttente(m);
+      $('#ia-res', m).innerHTML = `<div class="mini-apercu"><div style="zoom:.55">${renderFiche({ phases: P }).replace(/[\s\S]*?(<table class="deroule[\s\S]*?<\/table>)[\s\S]*/, '<div class="fiche">$1</div>').replace(' saut-page', '')}</div></div>`;
+      const foot = m.querySelector('footer');
+      const bt = document.createElement('button'); bt.className = 'btn plein'; bt.textContent = 'Remplacer le déroulement';
+      bt.onclick = () => { f.modalite = code; f.phases = P; touch(); fermerModale(); section = 'deroule'; vue = 'saisie'; renderMain(); if (apres) apres(); toast('Séance adaptée à la configuration.'); };
+      foot.appendChild(bt);
+    }).catch(e => erreurIA(m, e));
+  }
+
   function modaleNotes() {
     const f = cur();
     const m = modale({
@@ -1006,14 +1358,14 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
    *  Bibliothèque de phases et d'ateliers
    * ------------------------------------------------------------------ */
   const nomPhase = p => { const m = /«\s*(.+?)\s*»/.exec(p.titre || ''); return m ? m[1] : (p.titre || 'Phase sans titre'); };
-  function enregistrerBiblio(i) {
+  async function enregistrerBiblio(i) {
     const f = cur(), p = f.phases[i];
-    const nom = (prompt('Nom dans la bibliothèque :', nomPhase(p)) || '').trim();
+    const nom = ((await saisir('Nom dans la bibliothèque', nomPhase(p))) || '').trim();
     if (!nom) return;
     const data = clone(p); delete data.id; delete data.ouvert;
     const ex = db.biblio.find(b => b.nom.toLowerCase() === nom.toLowerCase());
     if (ex) {
-      if (!confirm(`« ${nom} » existe déjà dans la bibliothèque. Remplacer par cette version ?`)) return;
+      if (!await confirmer(`« ${nom} » existe déjà dans la bibliothèque. Remplacer par cette version ?`, 'Remplacer')) return;
       ex.phase = data; ex.updatedAt = Date.now(); ex.source = f.theme;
     } else db.biblio.push({ id: uid(), nom, phase: data, source: f.theme, createdAt: Date.now(), updatedAt: Date.now(), usages: 0 });
     save(); renderMain(); toast(`« ${nom} » enregistré dans la bibliothèque.`);
@@ -1053,7 +1405,7 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
     });
     $('#b-q', m).oninput = e => { filtre = e.target.value; $('#b-liste', m).innerHTML = liste(); };
     $('#b-pos', m).onchange = e => { pos = +e.target.value; };
-    $('#b-liste', m).onclick = e => {
+    $('#b-liste', m).onclick = async e => {
       const b = e.target.closest('[data-bi]'); if (!b) return;
       const it = db.biblio.find(x => x.id === b.dataset.id); if (!it) return;
       if (b.dataset.bi === 'ins') {
@@ -1064,10 +1416,10 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
         const el = $$('[data-pid]').find(el => el.dataset.pid === p.id); if (el) el.scrollIntoView({ block: 'center' });
         toast(`« ${it.nom} » inséré : adaptez l’intervenant, l’organisation et la durée si besoin.`);
       } else if (b.dataset.bi === 'ren') {
-        const nom = (prompt('Nouveau nom :', it.nom) || '').trim();
+        const nom = ((await saisir('Nouveau nom', it.nom)) || '').trim();
         if (nom) { it.nom = nom; save(); $('#b-liste', m).innerHTML = liste(); }
       } else if (b.dataset.bi === 'sup') {
-        if (confirm(`Retirer « ${it.nom} » de la bibliothèque ? (les fiches qui l’utilisent ne changent pas)`)) {
+        if (await confirmer(`Retirer « ${it.nom} » de la bibliothèque ? Les fiches qui l’utilisent ne changent pas.`, 'Retirer')) {
           db.biblio = db.biblio.filter(x => x !== it); save(); $('#b-liste', m).innerHTML = liste();
         }
       }
@@ -1151,14 +1503,7 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
   /* ------------------------------------------------------------------ *
    *  Séquences : cadre commun + plan + fiches à la demande
    * ------------------------------------------------------------------ */
-  const MODALITES_DESC = {
-    'ateliers': 'ateliers : groupes tournants, un atelier par adulte et au moins un atelier en autonomie',
-    'un-enseigne-un-observe': 'un adulte conduit la séance, l’autre observe des élèves ciblés avec une grille',
-    'un-enseigne-un-aide': 'un adulte conduit, l’autre circule et étaye les élèves qui en ont besoin',
-    'parallele': 'classe partagée en deux groupes hétérogènes, chaque adulte fait la même séance avec un groupe',
-    'alternatif': 'un adulte prend un petit groupe de besoin (pré-enseignement ou reprise), l’autre le reste de la classe',
-    'tandem': 'les deux adultes conduisent ensemble (modelage à deux voix, dialogue, jeux de rôle)',
-  };
+  const MODALITES_DESC = Object.fromEntries(ORDRE_CONFIGS.map(k => { const c = window.Trames.CONFIGS[k]; return [k, `${c.nom} : ${c.def} Usage : ${c.usage} Vigilance : ${c.vigilance}`]; }));
   const LIB_MODALITES = Object.fromEntries(MODALITES.filter(m => m[0]).map(m => [m[0], m[1].replace(/ \(.*\)$/, '')]));
   const curSeq = () => db.sequences.find(q => q.id === db.currentSeqId) || null;
   const seqDe = f => f && f.sequenceId ? db.sequences.find(q => q.id === f.sequenceId) || null : null;
@@ -1169,11 +1514,13 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
       intervenants: f ? f.intervenants : db.settings.intervenants, modalite: f ? f.modalite : '',
       referents: f ? clone(f.referents) : [], competencesCycle: f ? f.competencesCycle : '', coeurCible: f ? f.coeurCible : '',
       postes: f ? lines(f.intervenants).concat(['autonomie']).join('\n') : '', rotations: 2, intentions: '', nbSeances: 6, plan: [],
+      modalitesPrevues: f && f.modalite ? [f.modalite] : [], repartition: '',
     });
   }
   function normSeq(q) {
     q.id = q.id || uid(); q.createdAt = q.createdAt || Date.now();
-    ['nom', 'theme', 'groupe', 'domaine', 'duree', 'modalite', 'coeurCible', 'intentions'].forEach(k => { q[k] = q[k] == null ? '' : String(q[k]); });
+    ['nom', 'theme', 'groupe', 'domaine', 'duree', 'modalite', 'coeurCible', 'intentions', 'repartition'].forEach(k => { q[k] = q[k] == null ? '' : String(q[k]); });
+    q.modalitesPrevues = (Array.isArray(q.modalitesPrevues) ? q.modalitesPrevues : []).filter(k => ORDRE_CONFIGS.includes(k));
     q.intervenants = asText(q.intervenants); q.competencesCycle = asText(q.competencesCycle); q.postes = asText(q.postes);
     q.referents = Array.isArray(q.referents) ? q.referents.map(String) : [];
     q.rotations = Math.max(1, parseInt(q.rotations, 10) || 2);
@@ -1211,23 +1558,10 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
     const r = q.plan[i], rot = rotationsPlan(q)[i];
     const f = ficheVierge();
     Object.assign(f, heritage(q), { numero: String(i + 1), titre: r.titre, date: r.date, modalite: r.modalite || q.modalite, objectifsSeance: r.objectif });
-    const inter = lines(q.intervenants), t = tailleGroupe(q);
-    const enrol = phase('Enrôlement – mise en situation', 'classe entière', '5 min');
-    enrol.enseignant = [{ type: 'action', texte: i > 0 ? 'Rappeler ce qui a été appris à la séance précédente.' : '' }];
-    const fin = phase('Consolidation – transfert', 'classe entière', '5 min');
-    fin.enseignant = [{ type: 'question', texte: '« Qu’est-ce que tu as appris aujourd’hui ? »' }];
-    let milieu = [];
-    if (f.modalite === 'ateliers' && lines(q.postes).length >= 2) {
-      if (rot) enrol.enseignant.push({ type: 'texte', texte: rot.join('\n') });
-      milieu = lines(q.postes).map(p => phase(p === 'autonomie' ? 'Atelier en autonomie – « … »' : `Atelier avec ${p} – « … »`, t ? `groupe de ${t}` : 'groupe', q.rotations > 1 ? `${q.rotations} × 15 min` : '15 min'));
-    } else if (f.modalite === 'parallele') {
-      milieu = [phase(`Enseignement en parallèle – groupe A avec ${inter[0] || '…'}`, 'demi-classe', ''), phase(`Enseignement en parallèle – groupe B avec ${inter[1] || '…'}`, 'demi-classe', '')];
-    } else if (f.modalite === 'alternatif') {
-      milieu = [phase(`Petit groupe de besoin avec ${inter[1] || '…'}`, 'groupe de besoin', ''), phase(`Groupe classe avec ${inter[0] || '…'}`, 'classe', '')];
-    } else {
-      milieu = [phase('Découverte – recherche', 'classe entière', ''), phase('Mise en commun – institutionnalisation', 'classe entière', '')];
-    }
-    f.phases = [enrol, ...milieu, fin];
+    const t = tailleGroupe(q);
+    f.phases = window.Trames.construire(f.modalite, Object.assign(roles(f), {
+      rappel: i > 0, postes: lines(q.postes), rotations: rot, taille: t, nbRot: q.rotations,
+    })).map(x => phaseDepuisJSON(x));
     return normalize(f);
   }
 
@@ -1267,11 +1601,15 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
       ${sch('Domaine', 'domaine', { c: 'c5', ph: 'mathématiques – nombres' })}
       ${sch('Nombre de séances', 'nbSeances', { c: 'c3', type: 'number' })}
       ${sch('Objectif d’apprentissage « cœur de cible »', 'coeurCible', { c: 'c12', area: true, rows: 2, nodictee: true })}
-      ${sch('Compétences du cycle travaillées', 'competencesCycle', { c: 'c6', area: true, rows: 3, aide: 'une par ligne', nodictee: true })}
+      <div class="c6">${sch('Compétences du cycle travaillées', 'competencesCycle', { c: 'c12', area: true, rows: 3, aide: 'une par ligne', nodictee: true })}
+        ${Programmes.dispo() ? `<div class="ajouts"><button class="btn petit" data-act="prog" data-cible="seq">📖 Programmes</button>${btnIA('prog-trouver-seq', 'Trouver dans les programmes')}</div>` : ''}</div>
       ${sch('Référents théoriques', 'referentsTxt', { c: 'c6', area: true, rows: 3, aide: 'une ligne vide entre deux référents', nodictee: true })}
       ${sch('Intervenants', 'intervenants', { c: 'c4', area: true, rows: 3, aide: 'un par ligne', nodictee: true })}
       ${sch('Postes des séances en ateliers', 'postes', { c: 'c4', area: true, rows: 3, aide: 'un par groupe : « le maître E », « la maîtresse », « autonomie »', nodictee: true })}
       ${sch('Rotations par séance en ateliers', 'rotations', { c: 'c4', type: 'number', aide: 'les rotations s’enchaînent d’une séance à l’autre' })}
+      <div class="champ c12">Configurations de co-enseignement prévues dans la séquence <small>le plan n’utilisera que celles-ci ; repères de Tremblay au survol</small>
+        <div class="configs-choix">${ORDRE_CONFIGS.map(k => { const c = window.Trames.CONFIGS[k]; return `<label class="check" title="${esc(c.def + ' ' + c.usage + ' Vigilance : ' + c.vigilance)}"><input type="checkbox" data-mp="${k}" ${q.modalitesPrevues.includes(k) ? 'checked' : ''}> ${esc(c.nom)}</label>`; }).join('')}</div></div>
+      ${sch('Répartition souhaitée (facultatif)', 'repartition', { c: 'c12', ph: 'ex. : « un observe » en séance 1 pour le diagnostic, ateliers ensuite, enseignement alternatif pour les reprises, partagé en fin de séquence', nodictee: true })}
       ${sch('Intentions pour la séquence (en vrac)', 'intentions', { c: 'c12', area: true, rows: 4, ph: 'progression des nombres 10 → 20 → 50 → 100, jeux 6trouilles niveaux 1 à 3, la marchande, évaluation finale en atelier…', aide: 'Albert s’en sert pour proposer le plan' })}
     </div></div>
     <div class="carte"><h3>Plan de séquence <span class="actions">
@@ -1286,7 +1624,7 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
           <td><input type="date" data-r="${i}" data-rf="date" value="${esc(r.date)}"></td>
           <td><textarea data-nodictee data-r="${i}" data-rf="titre" rows="2">${esc(r.titre)}</textarea></td>
           <td><textarea data-nodictee data-r="${i}" data-rf="objectif" rows="2">${esc(r.objectif)}</textarea></td>
-          <td><select data-r="${i}" data-rf="modalite" style="width:100%">${MODALITES.map(([a, b]) => `<option value="${a}" ${a === r.modalite ? 'selected' : ''}>${esc(b.replace(/ \(.*\)$/, ''))}</option>`).join('')}</select></td>
+          <td>${selectModalite(q, r, i)}${fi && fi.modalite !== r.modalite && r.modalite ? `<button class="btn petit" data-act="seq-adapter" data-i="${i}" style="margin-top:4px" title="La fiche suit encore une autre configuration">↻ Adapter la fiche</button>` : ''}</td>
           <td><textarea data-nodictee data-r="${i}" data-rf="evolution" rows="2" placeholder="ce qui évolue">${esc(r.evolution)}</textarea>
               <textarea data-nodictee data-r="${i}" data-rf="activites" rows="2" placeholder="activités / ateliers" style="margin-top:4px">${esc(r.activites)}</textarea>
               ${rots[i] ? `<div class="astuce" style="font-size:12px">${rots[i].map(esc).join('<br>')}</div>` : ''}</td>
@@ -1298,10 +1636,22 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
     $('[data-s="referentsTxt"]', main).value = q.referents.join('\n\n');
     Dictee.equiper(main);
     $$('textarea', main).forEach(autoHauteur);
+    nommerIA(main);
   }
 
+  function selectModalite(q, r, i) {
+    const opt = k => `<option value="${k}" ${k === r.modalite ? 'selected' : ''}>${esc(LIB_MODALITES[k])}</option>`;
+    const prevues = q.modalitesPrevues, autres = ORDRE_CONFIGS.filter(k => !prevues.includes(k));
+    return `<select data-r="${i}" data-rf="modalite" style="width:100%"><option value="">—</option>${prevues.length ? `<optgroup label="Prévues">${prevues.map(opt).join('')}</optgroup><optgroup label="Autres">${autres.map(opt).join('')}</optgroup>` : autres.map(opt).join('')}</select>`;
+  }
   function onSeqInput(e) {
     const t = e.target, q = curSeq(); if (!q) return false;
+    if (t.dataset.mp) {
+      const k = t.dataset.mp;
+      q.modalitesPrevues = ORDRE_CONFIGS.filter(x => x === k ? t.checked : q.modalitesPrevues.includes(x));
+      save(); if (e.type === 'change') renderSequence();
+      return true;
+    }
     if (t.dataset.s) {
       const k = t.dataset.s;
       if (k === 'referentsTxt') q.referents = t.value.split(/\n\s*\n/).map(x => x.trim()).filter(Boolean);
@@ -1354,7 +1704,10 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
       + `- progression explicite : découverte, entraînement, réinvestissement, puis évaluation en fin de séquence ;\n`
       + `- une variable didactique qui évolue de façon régulière (taille des nombres, complexité, autonomie demandée) : la nommer dans "evolution" ;\n`
       + `- désétayage progressif d’une séance à l’autre ;\n`
-      + `- choisir pour chaque séance la forme de co-enseignement la plus utile parmi : ${listeModalites()} ;\n`
+      + (q.modalitesPrevues.length
+          ? `- utiliser UNIQUEMENT ces configurations de co-enseignement, en choisissant pour chaque séance la plus adaptée à son moment dans la séquence (repères de Tremblay) : ${q.modalitesPrevues.map(k => `"${k}" = ${MODALITES_DESC[k]}`).join(' ; ')} ;\n`
+          : `- choisir pour chaque séance la configuration de co-enseignement la plus utile (repères de Tremblay) parmi : ${listeModalites()} ;\n`)
+      + (q.repartition.trim() ? `- répartition souhaitée par l’enseignant : ${q.repartition.trim()} ;\n` : '')
       + `- "activites" = les activités ou ateliers de la séance en une phrase (noms de jeux entre « »).\n`
       + `Format : {"seances": [{"titre": "…", "objectif": "…", "modalite": "ateliers", "evolution": "…", "activites": "…"}]}`;
     albert(prompt, { max_tokens: 3000, temperature: 0.35 }).then(t => {
@@ -1362,7 +1715,8 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
       if (!S.length) throw new Error('aucune séance proposée');
       const prop = q.plan.map((r, i) => {
         if (r.titre.trim() || r.objectif.trim() || !S[i]) return r;
-        return Object.assign({}, r, { titre: String(S[i].titre || ''), objectif: String(S[i].objectif || ''), modalite: MODALITES_DESC[S[i].modalite] ? S[i].modalite : '', evolution: String(S[i].evolution || ''), activites: String(S[i].activites || '') });
+        const okMod = MODALITES_DESC[S[i].modalite] && (!q.modalitesPrevues.length || q.modalitesPrevues.includes(S[i].modalite));
+        return Object.assign({}, r, { titre: String(S[i].titre || ''), objectif: String(S[i].objectif || ''), modalite: okMod ? S[i].modalite : (q.modalitesPrevues[0] || ''), evolution: String(S[i].evolution || ''), activites: String(S[i].activites || '') });
       });
       finAttente(m);
       $('#ia-res', m).innerHTML = `<div class="mini-apercu"><div style="zoom:.62">${renderPlan(Object.assign({}, q, { plan: prop }), { modalites: LIB_MODALITES, rotations: rotationsPlan(Object.assign({}, q, { plan: prop })) })}</div></div>`;
@@ -1431,7 +1785,8 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
       $('#ia-res', m).innerHTML = ''; attente(m, 'Albert rédige la fiche (jusqu’à une minute)…');
       const c = $('#fp-c', m).value.trim();
       const prompt = `Cadre de la séquence :\n${cadreTexte(q)}\n\nPlan de la séquence :\n${planTexte(q, i)}\n\n`
-        + `Forme de co-enseignement de la séance ${i + 1} : ${MODALITES_DESC[r.modalite] || 'au choix, la plus utile'}.\n`
+        + `Configuration de co-enseignement de la séance ${i + 1} : ${MODALITES_DESC[r.modalite] || 'au choix, la plus utile'}.\n`
+        + `Trame type à suivre (phases et rôles des adultes ; remplacer les « … » par le contenu réel) : ${JSON.stringify(base.phases.map(p => ({ titre: p.titre, organisation: p.organisation, duree: p.duree, enseignant: p.enseignant.filter(b => b.texte.trim()) })))}\n`
         + (prec ? `Fiche de la séance ${i} (JSON) :\n${ficheCompacte(prec)}\n\n` : '')
         + (c ? `${prec ? `Constats après la séance ${i}` : 'Précisions de l’enseignant'} :\n${c}\n\n` : '')
         + (nomsBiblio.length ? `Ateliers déjà rédigés à reprendre en les adaptant au niveau de la séance (JSON) :\n${JSON.stringify(nomsBiblio.map(it => it.phase))}\n\n` : '')
@@ -1458,13 +1813,7 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
   }
 
   function imprimerPlan(q) {
-    const root = $('#print-root');
-    root.innerHTML = renderPlan(q, { modalites: LIB_MODALITES, rotations: rotationsPlan(q) });
-    const titre = document.title;
-    document.title = `Plan_${slug(q.theme) || 'sequence'}_${slug(q.nom)}`;
-    const fin = () => { document.title = titre; window.removeEventListener('afterprint', fin); };
-    window.addEventListener('afterprint', fin);
-    (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => { window.print(); setTimeout(fin, 1500); });
+    return imprimerContenu(renderPlan(q, { modalites: LIB_MODALITES, rotations: rotationsPlan(q) }), `Plan_${slug(q.theme) || 'sequence'}_${slug(q.nom)}`, null);
   }
 
   Object.assign(ACTIONS, {
@@ -1476,23 +1825,32 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
       f.sequenceId = q.id; db.sequences.push(q); db.currentSeqId = q.id; save(); renderMain();
       toast('Séquence créée : la fiche ouverte devient la séance 1.');
     },
-    'seq-suppr': () => {
-      const q = curSeq(); if (!q || !confirm(`Supprimer la séquence « ${q.nom || 'sans nom'} » ? Les fiches déjà créées sont conservées.`)) return;
+    'seq-suppr': async () => {
+      const q = curSeq(); if (!q || !await confirmer(`Supprimer la séquence « ${q.nom || 'sans nom'} » ? Les fiches déjà créées sont conservées.`, 'Supprimer')) return;
       db.fiches.forEach(f => { if (f.sequenceId === q.id) delete f.sequenceId; });
+      (db.supprimes = db.supprimes || []).push(q.id);
       db.sequences = db.sequences.filter(x => x !== q); db.currentSeqId = db.sequences[0] ? db.sequences[0].id : null; save(); renderMain();
     },
     'seq-ligne': () => { const q = curSeq(); q.plan.push(normSeq({ plan: [{}] }).plan[0]); q.nbSeances = Math.max(q.nbSeances, q.plan.length); save(); renderMain(); },
-    'seq-ligne-suppr': d => {
+    'seq-ligne-suppr': async d => {
       const q = curSeq(), r = q.plan[+d.i];
-      if (!confirm(`Retirer la séance ${+d.i + 1} du plan ?${ficheDeLigne(r) ? ' (sa fiche est conservée)' : ''}`)) return;
+      if (!await confirmer(`Retirer la séance ${+d.i + 1} du plan ?${ficheDeLigne(r) ? ' Sa fiche est conservée.' : ''}`, 'Retirer')) return;
       q.plan.splice(+d.i, 1); q.nbSeances = q.plan.length || 1; save(); renderMain();
     },
     'seq-ouvrir': d => { const fi = ficheDeLigne(curSeq().plan[+d.i]); if (fi) { db.currentId = fi.id; vue = 'saisie'; section = 'entete'; save(); renderMain(); } },
     'seq-fiche-vide': d => { const q = curSeq(); ouvrirDepuisPlan(q, +d.i, squeletteFiche(q, +d.i)); },
+    'seq-adapter': async d => {
+      const q = curSeq(), r = q.plan[+d.i], fi = ficheDeLigne(r); if (!fi) return;
+      const nom = LIB_MODALITES[r.modalite];
+      if (phasesVides(fi)) { fi.modalite = r.modalite; fi.phases = phasesTrame(fi, r.modalite); fi.updatedAt = Date.now(); save(); renderMain(); toast(`Fiche ${+d.i + 1} : trame « ${nom} » appliquée.`); return; }
+      const choix = await dialogue({ message: `La fiche de la séance ${+d.i + 1} suit encore une autre configuration. Comment l’adapter à « ${nom} » ?`, ok: '✨ Garder le contenu et le réorganiser', annuler: 'Remplacer par la trame vide' });
+      if (choix === true) iaAdapter(fi, r.modalite, () => { vue = 'sequence'; renderMain(); });
+      else if (choix === false && await confirmer('Remplacer tout le déroulement par la trame type ?', 'Remplacer')) { fi.modalite = r.modalite; fi.phases = phasesTrame(fi, r.modalite); fi.updatedAt = Date.now(); save(); renderMain(); }
+    },
     'seq-imprimer': () => imprimerPlan(curSeq()),
-    'seq-propager': () => {
+    'seq-propager': async () => {
       const q = curSeq(); const fs = q.plan.map(ficheDeLigne).filter(Boolean);
-      if (!confirm(`Remplacer dans les ${fs.length} fiche(s) de la séquence : groupe, thème, séquence, domaine, durée, intervenants, référents, compétences du cycle et cœur de cible ?`)) return;
+      if (!await confirmer(`Remplacer dans les ${fs.length} fiche(s) de la séquence : groupe, thème, séquence, domaine, durée, intervenants, référents, compétences du cycle et cœur de cible ?`, 'Appliquer')) return;
       fs.forEach(f => { const h = heritage(q); delete h.sequenceId; Object.assign(f, h, { referents: clone(q.referents) }); f.updatedAt = Date.now(); });
       save(); renderMain(); toast('Cadre appliqué aux fiches de la séquence.');
     },
@@ -1503,14 +1861,21 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
    * ------------------------------------------------------------------ */
   function modaleParametres() {
     const s = db.settings;
+    const P = window.Plateforme;
+    const integre = P && P.artifact;
     const m = modale({
       titre: 'Paramètres',
       corps: `<div class="grille">
-        <label class="champ c8">Adresse du relais Albert<input type="text" id="p-relay" value="${esc(s.relay)}"><small>/api/albert si l’appli est déployée sur Vercel avec le dossier api/</small></label>
-        <label class="champ c4">Jeton d’accès (APP_TOKEN)<input type="password" id="p-token" value="${esc(s.token)}" autocomplete="off"></label>
-        <label class="champ c8">Adresse du relais de dictée<input type="text" id="p-audio" value="${esc(s.relayAudio)}"></label>
-        <div class="c12"><button class="btn petit" id="p-test">Tester la connexion</button> <span id="p-res" class="astuce"></span></div>
-        <label class="champ c6">Prénoms à masquer avant envoi à Albert<textarea id="p-masques" rows="5" placeholder="un prénom par ligne">${esc(s.masques)}</textarea><small>remplacés par « ÉlèveA », « ÉlèveB »… puis rétablis dans la réponse</small></label>
+        ${integre ? `<div class="c12 carte" style="margin:0;background:#fafafa">
+          <b>Aide à la rédaction : ${P.sample ? 'Claude, intégré à l’appli' : 'indisponible ici'}</b><br>
+          <span class="astuce">Dictée : ${P.dictation ? 'intégrée (🎤 dans les zones de texte)' : 'indisponible dans cette fenêtre (elle fonctionne dans la fenêtre principale de Claude)'}.<br>
+          Enregistrement : ${Sync.actif ? 'dans votre compte Claude, visible de vous seul, sur tous vos appareils' : 'sur cet appareil seulement'}.<br>
+          Impression : ${P.modeImpression() === 'bureau' ? 'directe (application installée)' : 'par fichier .html à ouvrir puis imprimer (ou installez l’appli : menu de l’artifact › « Install as app »)'}.</span></div>` : ''}
+        <label class="champ c8" ${integre ? 'hidden' : ''}>Adresse du relais Albert<input type="text" id="p-relay" value="${esc(s.relay)}"><small>/api/albert si l’appli est déployée sur Vercel avec le dossier api/</small></label>
+        <label class="champ c4" ${integre ? 'hidden' : ''}>Jeton d’accès (APP_TOKEN)<input type="password" id="p-token" value="${esc(s.token)}" autocomplete="off"></label>
+        <label class="champ c8" ${integre ? 'hidden' : ''}>Adresse du relais de dictée<input type="text" id="p-audio" value="${esc(s.relayAudio)}"></label>
+        <div class="c12" ${integre && !P.sample ? 'hidden' : ''}><button class="btn petit" id="p-test">Tester la connexion</button> <span id="p-res" class="astuce"></span></div>
+        <label class="champ c6">Prénoms à masquer avant envoi à ${integre ? 'Claude' : 'Albert'}<textarea id="p-masques" rows="5" placeholder="un prénom par ligne">${esc(s.masques)}</textarea><small>remplacés par « ÉlèveA », « ÉlèveB »… puis rétablis dans la réponse</small></label>
         <label class="champ c6">Intervenants par défaut (nouvelles fiches)<textarea id="p-inter" rows="5">${esc(s.intervenants)}</textarea></label>
         <label class="check c12"><input type="checkbox" id="p-entieres" ${s.phasesEntieres ? 'checked' : ''}> Impression : garder chaque phase entière sur une page (décochez pour couper les lignes comme dans Word)</label>
       </div>`,
@@ -1533,7 +1898,39 @@ Format : {"groupe": "CP (3 groupes de 5)", "theme": "…", "titre": "…", "doma
     };
   }
 
-  Dictee.configurer(() => ({ url: db.settings.relayAudio || '/api/transcription', token: db.settings.token }), msg => toast(msg));
+  Dictee.configurer(() => ({ url: db.settings.relayAudio || '/api/transcription', token: db.settings.token }), msg => toast(msg), 'aucun');
   renderMain();
   save();
+
+  // Dès que l'environnement est connu : artifact (Claude, dictée, compte, installation) ou site web (relais Albert)
+  window.Plateforme.pret.then(async P => {
+    if (!P.artifact) { Dictee.configurer(null, null, 'relais'); renderMain(); return; }
+    if (P.dictation) Dictee.configurer(null, null, 'integre', P.dictation);
+    nommerIA(document.querySelector('.topbar'));
+    await chargerCompte();
+    renderMain();
+    boutonInstallation(P);
+    if (P.desktop && P.desktop.app && P.desktop.app.dock) P.desktop.app.dock.setIcon(iconeApp()).catch(() => {});
+  });
+  async function boutonInstallation(P) {
+    const d = P.desktop; if (!d || d.window || !d.install) return;
+    let etat; try { etat = await d.install.state(); } catch (e) { return; }
+    const ouvrirApp = etat === 'installed' && d.install.open;
+    if (etat !== 'available' && !ouvrirApp) return;
+    const b = document.createElement('button');
+    b.className = 'btn petit'; b.textContent = ouvrirApp ? 'Ouvrir l’application' : '⬇ Installer comme application';
+    b.onclick = () => (ouvrirApp ? d.install.open() : d.install.request()).then(r => { if (r === 'installed') b.remove(); }).catch(() => {});
+    $('.topbar .spacer').after(b);
+  }
+  function iconeApp() {
+    const c = document.createElement('canvas'); c.width = c.height = 256;
+    const x = c.getContext('2d');
+    const rr = (a, b, w, h, r) => { x.beginPath(); x.moveTo(a + r, b); x.arcTo(a + w, b, a + w, b + h, r); x.arcTo(a + w, b + h, a, b + h, r); x.arcTo(a, b + h, a, b, r); x.arcTo(a, b, a + w, b, r); x.closePath(); };
+    x.fillStyle = '#2E74B5'; rr(0, 0, 256, 256, 56); x.fill();
+    x.fillStyle = '#ffffff'; rr(44, 40, 168, 180, 14); x.fill();
+    x.fillStyle = '#BDD6EE'; x.fillRect(44, 54, 168, 34);
+    x.fillStyle = '#2E74B5'; x.fillRect(96, 54, 64, 34);
+    x.fillStyle = '#9db8d8'; [110, 138, 166, 194].forEach((y, i) => { x.fillRect(64, y, 10, 6); x.fillRect(84, y, i % 2 ? 84 : 108, 6); });
+    return c.toDataURL('image/png');
+  }
 })();

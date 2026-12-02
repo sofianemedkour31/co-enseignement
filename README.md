@@ -4,13 +4,23 @@ Saisie rapide de fiches de préparation de séance en co-enseignement, aide à l
 
 Même architecture que les applis PPI et GEVA-Sco : fichiers statiques sans compilation + relais Vercel `api/albert.js` (même clé, mêmes variables).
 
+## Deux façons de l’utiliser
+
+- **Artifact Claude** (recommandé) : l’aide à la rédaction passe par Claude (aucune clé, aucun relais), la dictée est intégrée, les fiches sont enregistrées dans votre compte Claude (privées, sur tous vos appareils). Installable comme application (menu de l’artifact › « Install as app ») : l’impression PDF y est directe. Dans le panneau de Claude, l’impression passe par un fichier .html à ouvrir.
+- **Site Vercel** : relais Albert (`api/`), stockage dans le navigateur, impression du navigateur.
+
+Le même code détecte l’environnement (`plateforme.js`).
+
 ## Contenu
 
 | Fichier | Rôle |
 |---|---|
 | `index.html` | Interface (aucune compilation) |
+| `plateforme.js` | Détection du site web ou de l'environnement intégré |
 | `app.js` | Logique : fiches, sections, rotations, Albert, sauvegardes |
 | `fiche-render.js` + `fiche.css` | Rendu de la fiche, identique pour l'aperçu et le PDF |
+| `trames.js` | Configurations de co-enseignement (Tremblay) et trames de séance |
+| `programmes.js` | Objectifs des programmes officiels CP → CM2 |
 | `exemple.js` | Fiche d'exemple « Les nombres en jeux » (reprise du modèle) |
 | `assets/` | Pictogrammes et schéma « cœur de cible » extraits du modèle fourni |
 | `fonts/` | Polices de repli (Carlito ≈ Calibri, Adventor ≈ Century Gothic) |
@@ -38,6 +48,20 @@ Pour développer avec les relais : copier `.env.example` vers `.env.local`, y re
 Avec Node.js 24 : `npm ci`, `npm run check`, puis `npm test`. Les tests des relais utilisent des réponses Albert simulées : une vraie clé et « Tester la connexion » sont nécessaires pour confirmer l'accès au compte Albert et à ses modèles. La dictée nécessite aussi l'autorisation du microphone et un essai audio réel.
 
 En local : `npx serve .` — saisie, aperçu et PDF fonctionnent ; l'aide Albert nécessite le relais.
+
+## Co-enseignement (repères de Tremblay)
+
+Six configurations, d’après Tremblay (« Le coenseignement en inclusion scolaire : un mariage naturel », d’après Friend et Cook, 2007 ; Tremblay et Toullec-Théry, 2020) : un enseigne / l’autre observe ; un enseigne / l’autre apporte un soutien ; enseignement parallèle ; en ateliers ; alternatif ; partagé (en tandem). Pour chacune (`trames.js`) : définition, quand l’utiliser, points de vigilance et **trame de séance par défaut** (phases, organisation, rôle de E1 = 1er intervenant et de E2 = 2e intervenant).
+
+- Dans une fiche (Déroulement) : choisir la configuration → « Appliquer la trame type » ou « ✨ Adapter le contenu actuel » (Albert redistribue le contenu existant selon la trame). Une fiche encore vide reçoit la trame automatiquement.
+- Dans une séquence : cocher les configurations prévues (et, si besoin, la répartition souhaitée) ; le plan proposé n’utilise que celles-ci. Chaque ligne du plan peut ensuite changer de configuration ; si sa fiche existe déjà, « ↻ Adapter la fiche » la réorganise (trame vide ou ✨ en gardant le contenu).
+
+## Programmes officiels (`programmes.js`)
+
+821 objectifs d’apprentissage de français et de mathématiques, du CP au CM2 (cycle 2 : BO n° 41 du 31 octobre 2024 ; cycle 3 : BO n° 16 du 17 avril 2025, sans la 6e), extraits des PDF officiels.
+- « 📖 Programmes » (compétences du cycle, objectifs de la séance, cadre de séquence) : recherche et ajout en un clic, avec la formulation exacte.
+- Filtre de cycle : le niveau indiqué dans « Groupe » (CP… CM2) limite la liste au cycle concerné (cycle 2 : CP-CE2 ; cycle 3 : CM1-CM2).
+- « ✨ Trouver dans les programmes » : Albert choisit, parmi la liste filtrée, les objectifs que mobilisent vos objectifs de séance (il ne peut rien inventer : seuls des identifiants de la liste sont acceptés).
 
 ## Gagner du temps
 
